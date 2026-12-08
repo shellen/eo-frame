@@ -543,6 +543,7 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
   <div class="list">
     <div class="mrow"><span><b>Update the frame</b><small id="updStatus">Install a newer APK from this phone</small></span><button class="btn small" id="updPick">Choose APK…</button></div>
     <div class="mrow" id="updStagedRow" hidden><span><b id="updStagedTitle">Update waiting</b><small id="updStagedWhy"></small></span><span class="updbtns"><button class="btn small go" id="updInstall">Install</button><button class="linkbtn" id="updDiscard">Discard</button></span></div>
+    <div class="mrow" id="updCheckRow" hidden><span><b>Check for updates</b><small id="updCheckWhy"></small></span><button class="btn small" id="updCheck">Check now</button></div>
     <input type="file" id="updFile" accept=".apk,application/vnd.android.package-archive" hidden>
     <div class="mrow"><span><b>Restart the app</b><small>Fixes a stuck picture. Takes a few seconds</small></span><button class="btn small" id="mRestart">Restart</button></div>
     <div class="mrow"><span><b>Reboot the frame</b><small>A full restart. Back in about a minute</small></span><button class="btn small danger" id="mReboot">Reboot</button></div>
@@ -1834,8 +1835,23 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
     if (u.lastError) return "Last try: " + u.lastError + ". Tap Install to try again.";
     return "Downloaded and checked. Tap Install.";
   }
+  // Shown only when the frame has an update address (set once in the configuration editor). The
+  // frame fetches the manifest and APK itself and verifies the signature; the phone just asks.
+  function renderUpdateCheck(u){
+    var url = u.manifestUrl || "";
+    $("updCheckRow").hidden = !url;
+    if (!url) return;
+    var from = /github\.com\//.test(url) ? "From GitHub releases" : "From " + url.replace(/^https?:\/\//, "").split("/")[0];
+    var busy = {CHECKING: "Checking…", DOWNLOADING: "Downloading the update…", VERIFYING: "Checking the download…"}[u.state];
+    var last = u.lastCheckedMs > 0 ? "last checked " + clock(u.lastCheckedMs) : "not checked yet";
+    var err = u.lastError && u.state !== "STAGED" && u.state !== "INSTALL_PENDING" ? " · last try failed: " + u.lastError : "";
+    $("updCheckWhy").textContent = busy || (from + " · " + last + err);
+    $("updCheck").disabled = !!busy;
+  }
+  $("updCheck").onclick = function(){ control("check-updates", "GET", "Checking for an update…"); };
   function renderUpdate(s){
     var u = (s && s.update) || {}, waiting = u.state === "STAGED" || u.state === "INSTALL_PENDING";
+    renderUpdateCheck(u);
     $("updStagedRow").hidden = !waiting;
     if (!waiting) return;
     $("updStagedTitle").textContent = (u.expectedVersionName ? "Version " + u.expectedVersionName : "An update") + (u.state === "STAGED" ? " is waiting" : " is installing");
