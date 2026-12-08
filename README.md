@@ -49,7 +49,7 @@ albums you've been playing. There are no accounts, no subscription and no cloud 
   can't express, which it shows as written and leaves alone.
 - **Look after the frame:** update it, restart the app or reboot the frame from the Frame tab,
   no computer needed. Install an APK from the phone, or, once the frame has an update address,
-  tap **Check for updates** to have it fetch the latest release itself. An update left waiting that's older than what's running is cleared on its
+  tap **Check for updates** to have it fetch the newest build from that address itself. An update left waiting that's older than what's running is cleared on its
   own, or with **Discard**.
 - **Four simple tabs:** Now, Library, Extras and Frame. Add it to your home screen and it opens
   like an app.
@@ -213,37 +213,6 @@ If you sign with your own key, set `RELEASE_CERT_SHA256` in
 `app/src/main/resources/web/mobile.html` at your own GitHub Pages copy of
 `kit/spotify/callback.html`.
 
-### Releases built by GitHub
-
-Pushing a version tag builds, signs and publishes a release on GitHub, with no Android SDK on your
-machine:
-
-```bash
-git tag v2.1.0
-```
-
-```bash
-git push origin v2.1.0
-```
-
-The tag `vMAJOR.MINOR.PATCH` becomes the version name, and the version code is
-`MAJOR×10000 + MINOR×100 + PATCH` (v2.0.12 → 20012, v2.1.0 → 20100), so pick a tag whose code is
-above what your frames run (the phone page's Frame tab shows it). The workflow
-([`.github/workflows/release.yml`](.github/workflows/release.yml)) runs the unit tests and
-`publish-update.sh`, with the same checks as a local release, and attaches three files to the
-release: the APK, an `update-manifest.json`, and the R8 mapping for decoding crash reports.
-
-It needs your signing key once, as four repository secrets (Settings → Secrets and variables →
-Actions): `EO1_KEYSTORE_BASE64` (the keystore file, base64-encoded), `EO1_STORE_PASSWORD`,
-`EO1_KEY_ALIAS` and `EO1_KEY_PASSWORD`. Use the key your frames' app is already signed with, or
-they will refuse the update. Without the secrets the workflow stops before building.
-
-To install a release, either pick the APK on the phone page (**Frame → Update the frame**), or let
-frames update themselves: set the **Self-update manifest URL** in the configuration editor to
-`https://github.com/<you>/eo-frame/releases/latest/download/update-manifest.json`. A frame then
-checks on its own schedule, and the phone page gains a **Check for updates** button. Either way the
-frame checks the APK's signature against the installed app before installing it.
-
 ## Where this comes from
 
 - **Dan Finkelstein** wrote the first replacement app, [spalt/EO1](https://github.com/spalt/EO1),
@@ -268,8 +237,6 @@ different way, for a phone-first home setup:
   installed app's key and be a newer version.
 - The phone page can add, switch and remove Immich, Flickr and web-page sources without Trusted
   Network. Passwords and keys are write-only: the page never reads them back.
-- Releases can be built by GitHub Actions from a version tag, signed with a key kept in
-  repository secrets. Upstream builds only on a developer's machine.
 
 ## Licensing
 
