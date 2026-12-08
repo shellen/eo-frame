@@ -22,9 +22,12 @@ import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
@@ -254,6 +257,28 @@ public class MediaManager implements MediaManagerInterface, ApiServiceGenerator.
     private final AtomicInteger activeDownloads = new AtomicInteger(0);
 
     private final Random random;
+
+    // ------------------------------------------------------------ dayparts (Configuration.schedules)
+
+    /** The daypart this tick was decided under; null for the plain walk. Read by /state. */
+    @Nullable private volatile ScheduleDaypart activeDaypart;
+    /**
+     * The cursor position and daypart for which {@link #arrangeNextSlot} last placed a record, so a
+     * record staged by {@link #prefetchNext} is the one the next tick displays instead of being
+     * re-rolled. -1 forces a fresh draw (pool rebuilt, tail reshuffled, a pin applied).
+     */
+    private int arrangedCursor = -1;
+    @Nullable private String arrangedKey;
+    /** How long the asset now on the wall asked to stay up, and when it went up (monotonic). */
+    private volatile long currentHoldMs;
+    private volatile long currentShownAtNanos;
+    /** A daypart never ends a pass younger than this; see {@link #arrangeNextSlot}. */
+    static final long MIN_DAYPART_PASS_MS = 60 * 60_000L;
+    /** When the current pass was built (monotonic). Package-private so tests can age it. */
+    volatile long passStartedAtNanos = System.nanoTime();
+    /** Test seam: the wall-clock minute dayparts are judged against. Null means now. */
+    @Nullable volatile Calendar fixedNow;
+
     @Nullable private final List<MediaBackend> fixedBackends;
     @Nullable private final Configuration fixedConfiguration;
 
@@ -424,7 +449,24 @@ public class MediaManager implements MediaManagerInterface, ApiServiceGenerator.
             postException(ui, new NoMediaFoundException());
             return;
         }
-        applyAssetPin();
+        boolean pinned = applyAssetPin();
+        ScheduleDaypart daypart = DaypartRule.active(configuration.schedules, daypartClock(configuration));
+        ScheduleDaypart previous = activeDaypart;
+        activeDaypart = daypart;
+        if ((daypart == null) != (previous == null)
+                || (daypart != null && !daypart.label().equals(previous.label()))) {
+            Log.i(TAG, "showNextImage: daypart now " + (daypart == null ? "none (plain rotation)" : daypart.label()));
+        }
+        if (pinned) {
+            // A pin is an explicit request for one asset and outranks the weights.
+            arrangedCursor = poolCursor;
+            arrangedKey = daypart == null ? null : daypart.label();
+        }
+        // Recycling an exhausted source keeps the cursor from ever reaching the end, so the sweep
+        // needs a bound of its own: a source whose every record resolves to nothing (a page with no
+        // address) would otherwise be re-offered forever.
+        int sweepSteps = 0;
+        int sweepLimit = 2 * pool.size() + 4;
 
         MediaAsset acquired = null;
         File playbackFile = null;
@@ -435,6 +477,17 @@ public class MediaManager implements MediaManagerInterface, ApiServiceGenerator.
             if (consecutiveAcquireFailures >= MAX_CONSECUTIVE_ACQUIRE_FAILURES) {
                 failureCapHit = true;
                 break;
+            }
+            if (daypart != null) {
+                if (++sweepSteps > sweepLimit) {
+                    Log.w(TAG, "showNextImage: daypart '" + daypart.label()
+                            + "' found nothing displayable in " + sweepLimit + " step(s)");
+                    break;
+                }
+                arrangeNextSlot(daypart);
+                if (poolCursor >= pool.size()) {
+                    break;
+                }
             }
             MediaAsset asset = pool.get(poolCursor);
             poolCursor++;
@@ -494,6 +547,8 @@ public class MediaManager implements MediaManagerInterface, ApiServiceGenerator.
         // A page has no path; null keeps it out of the cache-eviction guard.
         currentPlaybackPath = playbackFile != null ? playbackFile.getAbsolutePath() : null;
         currentAsset = acquired;
+        currentHoldMs = DaypartRule.holdMs(daypart, acquired);
+        currentShownAtNanos = System.nanoTime();
         if (acquired.type == MediaType.VIDEO && acquired.durationMs > 0) {
             videoDurationMsByKey.put(acquired.key(), acquired.durationMs);
         }
@@ -518,7 +573,116 @@ public class MediaManager implements MediaManagerInterface, ApiServiceGenerator.
                 }
             }
         });
+        if (daypart != null && poolCursor < pool.size()) {
+            // Decide the next slot now, so the record prefetch stages is the one the next tick shows.
+            arrangeNextSlot(daypart);
+        }
         prefetchNext(cacheDir);
+    }
+
+    private Calendar daypartClock(Configuration configuration) {
+        Calendar fixed = fixedNow;
+        return fixed != null ? fixed : QuietHours.calendarInTimeZone(configuration.selectedTimeZoneId);
+    }
+
+    /**
+     * Puts the record the active daypart wants at {@link #poolCursor}, the weighted counterpart of
+     * {@link #applyAssetPin}. The merged pool stays one shuffled list; each source's records in it are
+     * that source's own shuffled queue. A "source" is a backend id, or a phone-page kind such as
+     * {@code nyt} when the daypart names one ({@link DaypartRule#sourceOf}).
+     *
+     * <ol>
+     *   <li>Draw a source by weight among the sources present in the pool.</li>
+     *   <li>If it still has a record this pass has not shown, swap the first such record to the
+     *       cursor. The record it displaces stays unshown.</li>
+     *   <li>If it has none left (one web page, or a small folder, in a long pass), the record it showed
+     *       longest ago is moved back to the cursor, so a weighted source keeps its share all daypart.</li>
+     *   <li>When no weighted source has an unshown record left, the pass is over: the cursor goes to
+     *       the end, and the ordinary end-of-pass rebuild refetches catalogs and reshuffles. Not before
+     *       {@link #MIN_DAYPART_PASS_MS}, though: a daypart weighting only one web page exhausts it on
+     *       its first slide, and ending the pass there would refetch every catalog on every tick.
+     *       Until then the exhausted sources simply recycle.</li>
+     *   <li>When no source in the pool has a positive weight (the daypart names only sources that are
+     *       off, failing or empty) nothing is arranged and the plain walk continues, so a mistyped id
+     *       cannot leave the wall empty and the watchdog never sees "nothing to display" from it.</li>
+     * </ol>
+     *
+     * Runs on the rotation worker, the only thread that mutates {@link #pool}.
+     */
+    void arrangeNextSlot(ScheduleDaypart daypart) {
+        String key = daypart.label();
+        if (arrangedCursor == poolCursor && key.equals(arrangedKey)) {
+            return;
+        }
+        Map<String, Integer> firstUnshown = new LinkedHashMap<>();
+        Map<String, Integer> oldestShown = new LinkedHashMap<>();
+        for (int i = 0; i < pool.size(); i++) {
+            String id = DaypartRule.sourceOf(daypart, pool.get(i));
+            if (i >= poolCursor) {
+                if (!firstUnshown.containsKey(id)) {
+                    firstUnshown.put(id, i);
+                }
+            } else if (!oldestShown.containsKey(id)) {
+                oldestShown.put(id, i);
+            }
+        }
+        arrangedCursor = poolCursor;
+        arrangedKey = key;
+        Map<String, Integer> present = new LinkedHashMap<>(oldestShown);
+        present.putAll(firstUnshown);
+        if (!DaypartRule.anyWeighted(daypart, present)) {
+            return;
+        }
+        if (!DaypartRule.anyWeighted(daypart, firstUnshown)
+                && (System.nanoTime() - passStartedAtNanos) / 1_000_000L >= MIN_DAYPART_PASS_MS) {
+            Log.i(TAG, "daypart '" + key + "': every weighted source has been shown this pass; starting a new pass");
+            poolCursor = pool.size();
+            arrangedCursor = -1;
+            return;
+        }
+        String chosen = DaypartRule.pickSource(daypart, present.keySet(), random);
+        if (chosen == null) {
+            return;
+        }
+        Integer unshown = firstUnshown.get(chosen);
+        if (unshown != null) {
+            if (unshown != poolCursor) {
+                MediaAsset wasNext = pool.get(poolCursor);
+                pool.set(poolCursor, pool.get(unshown));
+                pool.set(unshown, wasNext);
+            }
+        } else {
+            int at = oldestShown.get(chosen);
+            MediaAsset again = pool.remove(at);
+            poolCursor--;
+            pool.add(poolCursor, again);
+        }
+        arrangedCursor = poolCursor;
+    }
+
+    /** The daypart the last tick was decided under, or null for plain rotation. Any thread. */
+    @Nullable
+    public ScheduleDaypart activeDaypart() {
+        return activeDaypart;
+    }
+
+    /** How long the asset now on the wall asked to stay up; 0 means the configured interval. */
+    public long currentHoldMs() {
+        return currentHoldMs;
+    }
+
+    /**
+     * Time left on the current asset's hold, or 0 when it has none or it has run out. Measured on a
+     * monotonic clock: the device does no time sync (docs/TRUST.md gate 4), and a wall-clock step must
+     * not stretch or cut a hold.
+     */
+    public long holdRemainingMs() {
+        long hold = currentHoldMs;
+        if (hold <= 0) {
+            return 0;
+        }
+        long elapsed = (System.nanoTime() - currentShownAtNanos) / 1_000_000L;
+        return Math.max(0, hold - elapsed);
     }
 
     /**
@@ -573,6 +737,8 @@ public class MediaManager implements MediaManagerInterface, ApiServiceGenerator.
         pool.clear();
         poolKeys.clear();
         poolCursor = 0;
+        arrangedCursor = -1;
+        passStartedAtNanos = System.nanoTime();
         backendById.clear();
         final String generationFingerprint = fingerprint(configuration);
 
@@ -758,6 +924,7 @@ public class MediaManager implements MediaManagerInterface, ApiServiceGenerator.
                 for (int i = 0; i < tailSize; i++) {
                     pool.set(poolCursor + i, tail.get(i));
                 }
+                arrangedCursor = -1;
                 Log.i(TAG, "refreshLocalUploads: " + added + " new local upload(s) added to rotation");
             }
         }
@@ -813,10 +980,10 @@ public class MediaManager implements MediaManagerInterface, ApiServiceGenerator.
      * asset that had its turn earlier in the cycle would lose to the refetch that begins a fresh,
      * reshuffled generation, and the request would display something else.
      */
-    private void applyAssetPin() {
+    private boolean applyAssetPin() {
         String key = pinnedAssetKey.getAndSet(null);
         if (key == null) {
-            return;
+            return false;
         }
         int pinned = -1;
         for (int i = 0; i < pool.size(); i++) {
@@ -828,7 +995,7 @@ public class MediaManager implements MediaManagerInterface, ApiServiceGenerator.
         if (pinned < 0) {
             Log.w(TAG, "showNextImage: pinned asset " + key + " is not in this cycle's pool");
             postDebugInformation("Show", "Asset not in the rotation pool: " + key, key);
-            return;
+            return false;
         }
         int at = poolCursor;
         if (at >= pool.size()) {
@@ -839,6 +1006,7 @@ public class MediaManager implements MediaManagerInterface, ApiServiceGenerator.
         pool.set(at, pool.get(pinned));
         pool.set(pinned, wasNext);
         Log.i(TAG, "showNextImage: pinned asset " + key + " takes this tick");
+        return true;
     }
 
     private void seedVideoDurations(List<MediaAsset> catalog) {

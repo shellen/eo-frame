@@ -64,6 +64,14 @@ public final class ConfigStateJson {
             quietWindows.add(expression);
         }
         config.add("quietHours", quietWindows);
+        // Names only: weights and holds are in the configuration document itself, behind the token.
+        JsonArray dayparts = new JsonArray();
+        for (ScheduleDaypart d : c.schedulesOrEmpty()) {
+            if (d != null) {
+                dayparts.add(d.label());
+            }
+        }
+        config.add("schedules", dayparts);
         config.addProperty("timezone", c.selectedTimeZoneId);
         config.addProperty("mqttHost", c.mqttHost);
         return config;

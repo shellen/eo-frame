@@ -42,6 +42,13 @@ public class Configuration {
 
     public int interval = 5;
 
+    /**
+     * Parts of the day that share the frame between sources by weight; see {@link ScheduleDaypart}.
+     * Absent or empty means the plain shuffled rotation. Evaluated in {@link #selectedTimeZoneId};
+     * quiet hours still win, since a dark panel shows nothing.
+     */
+    @Nullable public List<ScheduleDaypart> schedules;
+
     /** Self-update manifest URL; "" (default) disables self-update entirely. */
     @Nullable public String updateManifestUrl = "";
 
@@ -70,6 +77,10 @@ public class Configuration {
 
     public List<ConfigurationBackendEntry> backendsOrEmpty() {
         return backends != null ? backends : new ArrayList<ConfigurationBackendEntry>();
+    }
+
+    public List<ScheduleDaypart> schedulesOrEmpty() {
+        return schedules != null ? schedules : new ArrayList<ScheduleDaypart>();
     }
 
     public List<String> quietHoursOrEmpty() {
@@ -108,6 +119,10 @@ public class Configuration {
      *   <li>Self-update: the manifest URL is trimmed (a non-http(s) value is cleared,
      *       disabling self-update); the check interval is clamped to [5, 1440] minutes
      *       with a value &lt;= 0 defaulting to 120.</li>
+     *   <li>Schedules: {@code when} entries are trimmed and unparseable ones dropped; a daypart whose
+     *       every expression was dropped is removed (it must not silently become the default); only
+     *       the first default is kept; non-positive weights and holds are removed and holds are
+     *       clamped to {@link DaypartRule#MAX_HOLD_MINUTES}.</li>
      * </ol>
      */
     static boolean normalize(Configuration c) {
@@ -288,6 +303,82 @@ public class Configuration {
         } else if (c.updateCheckIntervalMinutes > 1440) {
             c.updateCheckIntervalMinutes = 1440;
             changed = true;
+        }
+
+        // 8. Schedules.
+        if (c.schedules != null) {
+            changed |= normalizeSchedules(c);
+        }
+        return changed;
+    }
+
+    private static boolean normalizeSchedules(Configuration c) {
+        boolean changed = false;
+        boolean sawDefault = false;
+        List<ScheduleDaypart> kept = new ArrayList<ScheduleDaypart>();
+        for (ScheduleDaypart d : c.schedules) {
+            if (d == null) {
+                changed = true;
+                continue;
+            }
+            if (d.name != null && !d.name.equals(d.name.trim())) {
+                d.name = d.name.trim();
+                changed = true;
+            }
+            if (d.when != null && !d.when.isEmpty()) {
+                List<String> good = new ArrayList<String>();
+                for (String raw : d.when) {
+                    String t = raw == null ? "" : raw.trim();
+                    if (t.isEmpty() || CronExpression.parse(t) == null) {
+                        changed = true;
+                        continue;
+                    }
+                    if (!t.equals(raw)) {
+                        changed = true;
+                    }
+                    good.add(t);
+                }
+                if (good.isEmpty()) {
+                    // Every window was unreadable. Keeping the entry would turn it into the default
+                    // and apply its weights all day, which is the opposite of what was written.
+                    changed = true;
+                    continue;
+                }
+                d.when = good;
+            } else {
+                if (sawDefault) {
+                    changed = true;
+                    continue;
+                }
+                sawDefault = true;
+            }
+            changed |= pruneNumbers(d.weights, Double.MAX_VALUE);
+            changed |= pruneNumbers(d.holdMinutes, DaypartRule.MAX_HOLD_MINUTES);
+            kept.add(d);
+        }
+        if (kept.size() != c.schedules.size()) {
+            c.schedules = kept;
+        }
+        return changed;
+    }
+
+    /** Drops null/non-positive/non-finite values and clamps the rest to {@code max}. */
+    private static boolean pruneNumbers(@Nullable java.util.Map<String, Double> m, double max) {
+        if (m == null) {
+            return false;
+        }
+        boolean changed = false;
+        java.util.Iterator<java.util.Map.Entry<String, Double>> it = m.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<String, Double> e = it.next();
+            Double v = e.getValue();
+            if (e.getKey() == null || v == null || v.isNaN() || v.isInfinite() || v <= 0) {
+                it.remove();
+                changed = true;
+            } else if (v > max) {
+                e.setValue(max);
+                changed = true;
+            }
         }
         return changed;
     }
