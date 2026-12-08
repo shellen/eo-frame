@@ -42,9 +42,11 @@ albums you've been playing. There are no accounts, no subscription and no cloud 
   time zone, and the frame's name.
 - **Dayparts:** give parts of the day their own mix, still shuffled. For example, on weekday
   mornings the NYT front page comes up about one slide in four and stays up 10 minutes, and the
-  rest of the day is photos. Set in the frame's configuration editor (it needs Trusted Network and
-  the configuration token from the frame's options), not on the phone page yet. See `schedules`
-  in [configuration_example.json](configuration_example.json).
+  rest of the day is photos. Set it on the phone page under **Frame → Times of day**: pick the
+  hours and days, how often each source shows (Off, Some, Often, Mostly), and an optional hold.
+  The frame's configuration editor takes the same thing as JSON (`schedules` in
+  [configuration_example.json](configuration_example.json)), including any cron the phone page
+  can't express, which it shows as written and leaves alone.
 - **Look after the frame:** update it, restart the app or reboot the frame from the Frame tab,
   no computer needed. An update left waiting that's older than what's running is cleared on its
   own, or with **Discard**.

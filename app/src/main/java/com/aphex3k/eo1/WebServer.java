@@ -713,6 +713,19 @@ public class WebServer {
                     JsonObject o = new JsonObject();
                     o.addProperty("ok", true);
                     o.add("sources", WallSources.read(controller.uploadedDir().getParentFile()).toJson());
+                    // Dayparts carry no credentials, so the phone page may read them whole; the
+                    // rest of the exported document never leaves this method.
+                    JsonArray dayparts = new JsonArray();
+                    try {
+                        JsonObject full = com.google.gson.JsonParser
+                                .parseString(controller.exportConfigurationJson()).getAsJsonObject();
+                        if (full.has("schedules") && full.get("schedules").isJsonArray()) {
+                            dayparts = full.getAsJsonArray("schedules");
+                        }
+                    } catch (Exception e) {
+                        Log.w(TAG, "settings: could not read dayparts", e);
+                    }
+                    o.add("schedules", dayparts);
                     sendJson(os, 200, o);
                     return;
                 }
@@ -1284,9 +1297,17 @@ public class WebServer {
     private static final java.util.regex.Pattern CRON_FIELD =
             java.util.regex.Pattern.compile("^[0-9*,/\\-]{1,40}$");
 
+    /** A daypart weight or hold key: a backend id or a kind ({@code photos}, {@code nyt}, ...). */
+    private static final java.util.regex.Pattern DAYPART_KEY =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9_.\\-]{1,40}$");
+
+    /** Room for a dozen dayparts; still a bound on what one LAN request can hand the parser. */
+    static final int MAX_SIMPLE_SETTINGS_BYTES = 16384;
+    static final int MAX_DAYPARTS = 12;
+
     /**
      * {@code POST /settings}: the phone page's narrow settings write. Changes only the slideshow
-     * interval, quiet hours and time zone, never a backend or credential, so it needs no
+     * interval, quiet hours, time zone and dayparts, never a credential, so it needs no
      * configuration token: like an upload, a connected LAN is the perimeter. Body:
      * {@code {"interval":5,"quietHours":["* 20-23,0-7 * * *"],"timeZone":"America/Los_Angeles"}},
      * every field optional.
@@ -1294,7 +1315,7 @@ public class WebServer {
     private void handleSimpleSettings(Map<String, String> headers, InputStream is, OutputStream os)
             throws IOException {
         long declared = parseLongLenient(headers.get("content-length"));
-        if (declared < 0 || declared > 4096) {
+        if (declared < 0 || declared > MAX_SIMPLE_SETTINGS_BYTES) {
             sendJson(os, 413, errorJson("settings body missing or too large"));
             return;
         }
@@ -1387,6 +1408,15 @@ public class WebServer {
             }
             applyWallEntries(cfg, ws);
         }
+        if (req.has("schedules")) {
+            JsonArray dayparts = validateDayparts(req.get("schedules"));
+            if (dayparts == null) {
+                sendJson(os, 400, errorJson("schedules must be a list of dayparts:"
+                        + " {name, when:[cron], weights:{key:number}, holdMinutes:{key:number}}"));
+                return;
+            }
+            cfg.add("schedules", dayparts);
+        }
         if (req.has("timeZone")) {
             String tz = req.get("timeZone").getAsString();
             if (!java.util.Arrays.asList(java.util.TimeZone.getAvailableIDs()).contains(tz)) {
@@ -1406,6 +1436,82 @@ public class WebServer {
             sendJson(os, 200, okJson("settings saved"));
         } else {
             sendJson(os, 400, errorJson(error));
+        }
+    }
+
+    /**
+     * The shape check for {@code POST /settings}' {@code schedules}: a rebuilt copy holding only
+     * the four known fields, or null when anything is the wrong type. Meaning (a cron that parses,
+     * a positive weight, the 60-minute hold cap) is left to {@link Configuration#normalize}, the
+     * one place it is decided for every write path.
+     */
+    @androidx.annotation.Nullable
+    static JsonArray validateDayparts(com.google.gson.JsonElement el) {
+        try {
+            JsonArray in = el.getAsJsonArray();
+            if (in.size() > MAX_DAYPARTS) {
+                return null;
+            }
+            JsonArray out = new JsonArray();
+            for (int i = 0; i < in.size(); i++) {
+                JsonObject d = in.get(i).getAsJsonObject();
+                JsonObject o = new JsonObject();
+                if (d.has("name") && !d.get("name").isJsonNull()) {
+                    String name = d.get("name").getAsString().trim();
+                    if (name.length() > 40) {
+                        return null;
+                    }
+                    if (!name.isEmpty()) {
+                        o.addProperty("name", name);
+                    }
+                }
+                if (d.has("when") && !d.get("when").isJsonNull()) {
+                    JsonArray when = d.getAsJsonArray("when");
+                    if (when.size() > 8) {
+                        return null;
+                    }
+                    JsonArray w = new JsonArray();
+                    for (int j = 0; j < when.size(); j++) {
+                        String expr = when.get(j).getAsString().trim();
+                        String[] fields = expr.split("\\s+");
+                        if (fields.length != 5) {
+                            return null;
+                        }
+                        for (String f : fields) {
+                            if (!CRON_FIELD.matcher(f).matches()) {
+                                return null;
+                            }
+                        }
+                        w.add(expr);
+                    }
+                    if (w.size() > 0) {
+                        o.add("when", w);
+                    }
+                }
+                for (String field : new String[] {"weights", "holdMinutes"}) {
+                    if (!d.has(field) || d.get(field).isJsonNull()) {
+                        continue;
+                    }
+                    JsonObject m = d.getAsJsonObject(field);
+                    if (m.size() > 32) {
+                        return null;
+                    }
+                    JsonObject mo = new JsonObject();
+                    for (Map.Entry<String, com.google.gson.JsonElement> e : m.entrySet()) {
+                        double v = e.getValue().getAsDouble();
+                        if (!DAYPART_KEY.matcher(e.getKey()).matches()
+                                || Double.isNaN(v) || Double.isInfinite(v) || v < 0 || v > 1000) {
+                            return null;
+                        }
+                        mo.addProperty(e.getKey(), v);
+                    }
+                    o.add(field, mo);
+                }
+                out.add(o);
+            }
+            return out;
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

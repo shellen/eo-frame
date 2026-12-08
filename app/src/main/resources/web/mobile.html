@@ -198,6 +198,21 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;bac
 .mrow b{display:block;font-weight:600}.mrow small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
 .mrow .btn{flex:none;min-width:96px}
 
+/* dayparts */
+.dphelp{margin:0 0 10px;color:var(--muted);font-size:13px}
+.dp{border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:10px}
+.dp .namerow{margin-bottom:8px}
+.dp .hours{margin-top:0;margin-bottom:8px}
+.dp .chips{margin-bottom:8px}
+.dpsrc{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+.dpsrc>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dpsrc select{font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 6px}
+.dpcustom{font-family:var(--mono);font-size:12px;color:var(--muted);margin-bottom:8px;word-break:break-all}
+.dpfoot{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
+.dpfoot small{color:var(--muted);font-size:13px}
+.dpbar{display:flex;gap:8px;justify-content:space-between}
+.dpnow{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
+
 /* extras */
 .xitem{border-top:1px solid var(--ink)}
 .xitem:last-of-type{border-bottom:1px solid var(--ink)}
@@ -501,6 +516,12 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
         <span>Off</span><select id="sleepStart" aria-label="Screen off at"></select><span>On</span><select id="sleepEnd" aria-label="Screen back on at"></select>
       </div>
     </div>
+    <div class="setrow" id="dpRow">
+      <div class="setlabel"><span>Times of day <small id="dpSummary"></small></span></div>
+      <p class="dphelp">Choose what shows more often at certain times, for example the front page in the morning. It stays random within each time. A hold keeps one picture up longer.</p>
+      <div id="dpList"></div>
+      <div class="dpbar"><button class="btn small" id="dpAdd">Add a time</button><button class="btn small go" id="dpSave" hidden>Save</button></div>
+    </div>
     <div class="setrow" id="tzRow" hidden>
       <div class="setlabel"><span>Time zone <small id="tzName"></small></span></div>
       <button class="linkbtn" id="tzFix"></button>
@@ -674,7 +695,7 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
       renderNow(cur.key ? {backendId: b0, name: nm0 || undefined,
         kind: b0 === "music-1" ? "music" : /^art-keep-/.test(b0) ? "art" : /^art-/.test(b0) ? "art-live" : cur.type === "web" ? "web" : b0 === "local" ? kindOf(nm0) : b0.replace(/-\d+$/, "")} : null, on);
     }
-    renderSettings(cfg); renderMoreSources(cfg); if (queue) renderQueue();
+    renderSettings(cfg); renderMoreSources(cfg); noteDaypartState(s); if (queue) renderQueue();
   }
   function markCurrent(n){
     Array.prototype.forEach.call(document.querySelectorAll(".tile"), function(t){
@@ -1048,8 +1069,8 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
     settingsDirty = Date.now();
     return fetch("/settings", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)})
       .then(function(r){ return r.json().then(function(j){ if (!r.ok || !j.ok) throw new Error(j.msg || j.error || ("HTTP " + r.status)); return j; }); })
-      .then(function(){ toast(msg || "Saved"); setTimeout(refreshState, 1200); })
-      .catch(function(e){ toast("Couldn’t save: " + e.message, 4000); settingsDirty = 0; refreshState(); });
+      .then(function(){ toast(msg || "Saved"); setTimeout(refreshState, 1200); return true; })
+      .catch(function(e){ toast("Couldn’t save: " + e.message, 4000); settingsDirty = 0; refreshState(); return false; });
   }
   function renderIntervals(cur){
     var box = $("intervalChips"); box.innerHTML = "";
@@ -1132,6 +1153,138 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
     $("tzRow").hidden = !(phoneTz && tz !== phoneTz);
     $("tzName").textContent = tz || "not set";
     $("tzFix").textContent = "Use my phone’s time zone (" + phoneTz + ")";
+  }
+
+  // ---------- dayparts (Configuration.schedules) ----------
+  // Weights are relative: a source the part names nowhere does not show during it. Only the
+  // "* H-H * * D" form is edited as hours and days; any other cron is kept and shown as written.
+  var DP_KINDS = [["photos","Photos"],["nyt","Front page"],["spotify","Spotify stills"],["art","Generative art"],["music","Live music"]];
+  var DP_SHARE = [[0,"Off"],[1,"Some"],[3,"Often"],[9,"Mostly"]];
+  var DP_HOLD = [0, 5, 10, 15, 30, 60];
+  var DP_DAYS = [["*","Every day"],["1-5","Weekdays"],["0,6","Weekends"]];
+  var dayparts = [], dpDirty = false, dpBackends = [];
+  function dpParseWhen(when){
+    if (!when || !when.length) return {any:true};
+    if (when.length !== 1) return {custom:true};
+    var f = when[0].trim().split(/\s+/);
+    if (f.length !== 5 || f[0] !== "*" || f[2] !== "*" || f[3] !== "*") return {custom:true};
+    var days = f[4] === "6,0" ? "0,6" : f[4];
+    if (!DP_DAYS.some(function(d){ return d[0] === days; })) return {custom:true};
+    var sl = parseSleep(["* " + f[1] + " * * *"]);
+    if (!sl.simple) return {custom:true};
+    return {start:sl.start, end:sl.end, days:days};
+  }
+  function dpCron(start, end, days){ var c = sleepCron(start, end); return c ? c.replace(/\*$/, days) : null; }
+  function dpSources(){
+    var list = DP_KINDS.slice();
+    dpBackends.forEach(function(b){ list.push([b.id, (SRC_NAMES[b.type] || b.type) + (b.host || b.source ? " · " + (b.host || b.source) : "")]); });
+    dayparts.forEach(function(d){ Object.keys(d.weights || {}).concat(Object.keys(d.holdMinutes || {})).forEach(function(k){ if (!list.some(function(x){ return x[0] === k; })) list.push([k, k === "local" ? "All uploads" : k]); }); });
+    return list;
+  }
+  // Mirrors ScheduleDaypart.label(), which is what /state names as the active part.
+  function dpServerLabel(d){ return d.name && d.name.trim() ? d.name.trim() : (d.when && d.when.length ? "[" + d.when.join(", ") + "]" : "default"); }
+  function dpLabel(d, i){ return d.name || (d.when && d.when.length ? "Time " + (i + 1) : "Rest of the day"); }
+  function dpMark(){ dpDirty = true; $("dpSave").hidden = false; }
+  function dpSelect(opts, cur, onchange, label){
+    var sel = document.createElement("select"); sel.setAttribute("aria-label", label);
+    opts.forEach(function(o){ var e = document.createElement("option"); e.value = o[0]; e.textContent = o[1]; sel.appendChild(e); });
+    if (!opts.some(function(o){ return String(o[0]) === String(cur); })) { var e = document.createElement("option"); e.value = cur; e.textContent = cur; sel.appendChild(e); }
+    sel.value = cur; sel.onchange = function(){ onchange(sel.value); dpMark(); };
+    return sel;
+  }
+  function renderDayparts(activeName){
+    var box = $("dpList"); box.innerHTML = "";
+    var srcs = dpSources(), activeIdx = -1;
+    dayparts.forEach(function(d, i){
+      var card = document.createElement("div"); card.className = "dp";
+      var w = dpParseWhen(d.when);
+      if (activeName && activeName === dpServerLabel(d)) { activeIdx = i;
+        var now = document.createElement("div"); now.className = "dpnow"; now.textContent = "Showing now"; card.appendChild(now);
+      }
+      var nr = document.createElement("div"); nr.className = "namerow";
+      var nm = document.createElement("input"); nm.maxLength = 40; nm.placeholder = "Name, e.g. Morning"; nm.value = d.name || "";
+      nm.oninput = function(){ d.name = nm.value.trim() || undefined; dpMark(); };
+      nr.appendChild(nm); card.appendChild(nr);
+      if (w.custom) {
+        var cu = document.createElement("div"); cu.className = "dpcustom"; cu.textContent = "Custom times: " + d.when.join("  ·  "); card.appendChild(cu);
+      } else {
+        var mode = document.createElement("div"); mode.className = "chips";
+        [["t","Set times"],["any","Rest of the day"]].forEach(function(m){
+          var b = document.createElement("button"); b.className = "chip" + ((m[0] === "any") === !!w.any ? " sel" : ""); b.textContent = m[1];
+          b.onclick = function(){
+            if (m[0] === "any") delete d.when; else if (w.any) d.when = [dpCron(7, 10, "*")];
+            dpMark(); renderDayparts(activeName);
+          };
+          mode.appendChild(b);
+        });
+        card.appendChild(mode);
+        if (!w.any) {
+          var hrs = document.createElement("div"); hrs.className = "hours";
+          var hours = []; for (var h = 0; h < 24; h++) hours.push([h, hourName(h)]);
+          var set = function(a, b, dd){ var c = dpCron(a, b, dd); if (c) d.when = [c]; else toast("Pick two different times"); };
+          hrs.appendChild(document.createTextNode("From"));
+          hrs.appendChild(dpSelect(hours, w.start, function(v){ w.start = +v; set(w.start, w.end, w.days); }, "Starts at"));
+          hrs.appendChild(document.createTextNode("to"));
+          hrs.appendChild(dpSelect(hours, w.end, function(v){ w.end = +v; set(w.start, w.end, w.days); }, "Ends at"));
+          card.appendChild(hrs);
+          var days = document.createElement("div"); days.className = "chips";
+          DP_DAYS.forEach(function(x){
+            var b = document.createElement("button"); b.className = "chip" + (x[0] === w.days ? " sel" : ""); b.textContent = x[1];
+            b.onclick = function(){ w.days = x[0]; set(w.start, w.end, w.days); dpMark(); renderDayparts(activeName); };
+            days.appendChild(b);
+          });
+          card.appendChild(days);
+        }
+      }
+      srcs.forEach(function(s){
+        var row = document.createElement("div"); row.className = "dpsrc";
+        var t = document.createElement("span"); t.textContent = s[1]; row.appendChild(t);
+        var wv = (d.weights || {})[s[0]] || 0, hv = (d.holdMinutes || {})[s[0]] || 0;
+        row.appendChild(dpSelect(DP_SHARE, wv, function(v){
+          d.weights = d.weights || {}; if (+v > 0) d.weights[s[0]] = +v; else delete d.weights[s[0]];
+        }, s[1] + " share"));
+        row.appendChild(dpSelect(DP_HOLD.map(function(m){ return [m, m ? "hold " + m + "m" : "no hold"]; }), hv, function(v){
+          d.holdMinutes = d.holdMinutes || {}; if (+v > 0) d.holdMinutes[s[0]] = +v; else delete d.holdMinutes[s[0]];
+        }, s[1] + " hold"));
+        card.appendChild(row);
+      });
+      var foot = document.createElement("div"); foot.className = "dpfoot";
+      var hint = document.createElement("small");
+      var named = Object.keys(d.weights || {}).length;
+      hint.textContent = named ? "" : "Nothing chosen: the usual mix shows";
+      var rm = document.createElement("button"); rm.className = "linkbtn"; rm.textContent = "Remove";
+      rm.onclick = function(){ dayparts.splice(i, 1); dpMark(); renderDayparts(activeName); };
+      foot.appendChild(hint); foot.appendChild(rm); card.appendChild(foot);
+      box.appendChild(card);
+    });
+    $("dpSummary").textContent = dayparts.length ? (activeIdx >= 0 ? "now: " + dpLabel(dayparts[activeIdx], activeIdx) : "the usual mix right now") : "";
+  }
+  $("dpAdd").onclick = function(){
+    if (dayparts.length >= 12) { toast("That’s the most a frame keeps"); return; }
+    var first = !dayparts.length;
+    dayparts.push(first ? {name: "Morning", when: [dpCron(6, 9, "*")], weights: {nyt: 3, photos: 1}} : {when: [dpCron(18, 22, "*")], weights: {photos: 1}});
+    dpMark(); renderDayparts(dpActive);
+  };
+  $("dpSave").onclick = function(){
+    // A set-times part is matched first; the fallback goes last so it cannot hide one.
+    var list = dayparts.filter(function(d){ return d.when && d.when.length; }).concat(dayparts.filter(function(d){ return !d.when || !d.when.length; }).slice(0, 1));
+    if (list.length < dayparts.length) toast("Only one “rest of the day” is kept");
+    $("dpSave").disabled = true;
+    saveSettings({schedules: list}, list.length ? "Times of day saved" : "Times of day cleared").then(function(ok){
+      $("dpSave").disabled = false;
+      if (ok) { dpDirty = false; $("dpSave").hidden = true; loadDayparts(); }
+    });
+  };
+  var dpActive = "";
+  function noteDaypartState(s){
+    var dp = ((s || {}).media || {}).daypart;
+    var name = dp && dp.name ? dp.name : "";
+    dpBackends = (((s || {}).config || {}).backends || []).filter(function(b){ return SRC_NAMES[b.type]; });
+    if (name !== dpActive) { dpActive = name; if (!dpDirty) renderDayparts(dpActive); }
+  }
+  function loadDayparts(j){
+    var got = j ? Promise.resolve(j) : api("/settings");
+    return got.then(function(r){ if (!dpDirty && r && Array.isArray(r.schedules)) { dayparts = r.schedules; renderDayparts(dpActive); } }).catch(function(){});
   }
 
   // ---------- extras: NYT front page ----------
@@ -1602,7 +1755,7 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
     return saveSettings({sources: patch}, msg);
   }
   function loadSources(){
-    return api("/settings").then(function(j){ if (j && j.sources) { for (var k in j.sources) sources[k] = j.sources[k]; } renderSources(); }).catch(function(){ renderSources(); });
+    return api("/settings").then(function(j){ if (j && j.sources) { for (var k in j.sources) sources[k] = j.sources[k]; } renderSources(); loadDayparts(j); }).catch(function(){ renderSources(); });
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-src]"), function(el){
     el.onchange = function(){
