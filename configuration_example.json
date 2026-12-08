@@ -2,6 +2,18 @@
     "selectedTimeZoneId": "America/Los_Angeles",
     "quietHours": ["* 22-23,0-6 * * *"],
     "interval": 5,
+    "schedules": [
+        {
+            "name": "morning news",
+            "when": ["* 6-8 * * 1-5"],
+            "weights": { "nyt": 1, "photos": 2, "immich-1": 1 },
+            "holdMinutes": { "nyt": 10 }
+        },
+        {
+            "name": "default",
+            "weights": { "photos": 2, "immich-1": 2, "flickr-1": 1, "web-1": 0 }
+        }
+    ],
     "updateManifestUrl": "",
     "updateCheckIntervalMinutes": 120,
     "backends": [

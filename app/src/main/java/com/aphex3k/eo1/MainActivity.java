@@ -1042,11 +1042,22 @@ public class MainActivity extends AppCompatActivity implements BrightnessManager
         // Clamp: interval is user-editable (the options UI accepts any integer), and a persisted
         // 0/negative value would otherwise reschedule in a tight loop and burn through assets.
         long delayMs = MILLIS * Math.max(1, settingsManager.getConfiguration().interval);
-        Log.i(TAG, "runOnTimer: tick " + timerTickCount + " (next in " + delayMs + "ms)");
+        // A daypart's holdMinutes keeps one source's asset up longer than the interval: this tick
+        // leaves the wall alone and comes back when the hold runs out. A hold under a second is not
+        // worth a second wake-up, so it rotates now. Off-screen ticks ignore it, as they ignore rotation.
+        long holdLeftMs = brightnessManager.getShouldTheScreenBeOn() ? mediaManager.holdRemainingMs() : 0L;
+        boolean holding = holdLeftMs >= 1000L;
+        if (holding) {
+            delayMs = holdLeftMs;
+        }
+        Log.i(TAG, "runOnTimer: tick " + timerTickCount + " (next in " + delayMs + "ms"
+                + (holding ? ", holding the current asset" : "") + ")");
         handler.postDelayed(timerTick, delayMs);
         nextRotationAtMs = System.currentTimeMillis() + delayMs;
         logScreenAndTimerState();
-        if (brightnessManager.getShouldTheScreenBeOn()) {
+        if (holding) {
+            applyCurrentBrightness();
+        } else if (brightnessManager.getShouldTheScreenBeOn()) {
             applyCurrentBrightness();
             // Loop liveness only, and it must stay that way. Stamping this before the call below
             // means the clock advances whether or not anything reaches the panel, which is exactly why
@@ -3681,7 +3692,11 @@ public class MainActivity extends AppCompatActivity implements BrightnessManager
 
     @Override
     public long intervalMs() {
-        return MILLIS * Math.max(1, settingsManager.getConfiguration().interval);
+        // A held asset legitimately stays up longer than the interval, so the watchdog's staleness
+        // limit must be judged against whichever is longer, or a 60-minute hold reads as a wedge.
+        long interval = MILLIS * Math.max(1, settingsManager.getConfiguration().interval);
+        long hold = mediaManager != null ? mediaManager.currentHoldMs() : 0L;
+        return Math.max(interval, hold);
     }
 
     /**
@@ -5685,7 +5700,14 @@ public class MainActivity extends AppCompatActivity implements BrightnessManager
                 ? Math.max(1, settingsManager.getConfiguration().interval) : 5;
         o.addProperty("intervalMinutes", interval);
         o.addProperty("lastChangeAtMs", lastRotationActivityMs);
-        o.addProperty("nextChangeAtMs", lastRotationActivityMs > 0 ? lastRotationActivityMs + interval * 60000L : 0);
+        o.addProperty("nextChangeAtMs", nextRotationAtMs > 0 ? nextRotationAtMs
+                : lastRotationActivityMs > 0 ? lastRotationActivityMs + interval * 60000L : 0);
+        ScheduleDaypart queueDaypart = mediaManager != null ? mediaManager.activeDaypart() : null;
+        if (queueDaypart != null) {
+            // Under a daypart the next slide is drawn by weight at each tick, so upNext is the
+            // shuffled order the draw picks from, not a promise.
+            o.addProperty("daypart", queueDaypart.label());
+        }
         o.addProperty("serverTime", System.currentTimeMillis());
         o.addProperty("screenOn", brightnessManager != null && brightnessManager.getShouldTheScreenBeOn());
         WallSources ws = WallSources.read(getFilesDir());
@@ -5873,6 +5895,18 @@ public class MainActivity extends AppCompatActivity implements BrightnessManager
         // alive and displaying nothing, which is the 2026-11-08 failure.
         media.addProperty("lastDisplayProvenAtMs", lastDisplayProvenAtMs());
         media.addProperty("lastRotationTickAtMs", lastRotationActivityMs);
+        // Present only while a daypart decides the rotation, so "why is the news up?" has an answer.
+        ScheduleDaypart daypart = mediaManager.activeDaypart();
+        if (daypart != null) {
+            JsonObject dp = new JsonObject();
+            dp.addProperty("name", daypart.label());
+            long holdMs = mediaManager.currentHoldMs();
+            if (holdMs > 0) {
+                dp.addProperty("holdMs", holdMs);
+                dp.addProperty("holdRemainingMs", mediaManager.holdRemainingMs());
+            }
+            media.add("daypart", dp);
+        }
         MediaAsset currentAsset = mediaManager.getCurrentAsset();
         if (currentAsset != null) {
             JsonObject current = new JsonObject();
