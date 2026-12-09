@@ -188,4 +188,43 @@ public class ScheduleSentenceTest {
         assertTrue(o.has("notes"));
         assertFalse(WebServer.scheduleParseJson(parse("photos")).has("musicTakeover"));
     }
+
+    @Test
+    public void aWholeDayWithABreakInForMusic() {
+        ScheduleSentence.Result r = parse("News in the morning until 9:30, then show gen art and"
+                + " photos thru the day but always break in with album art or covers anytime,"
+                + " around 6pm go back to showing News and then around 7pm show gen art.");
+        assertEquals(r.notUnderstood.toString(), 0, r.notUnderstood.size());
+        assertEquals(Boolean.TRUE, r.musicTakeover);
+        assertEquals(4, r.dayparts.size());
+        assertEquals("6am-9:30am", r.dayparts.get(0).name);
+        assertEquals(Collections.singletonMap("nyt", 1.0), r.dayparts.get(0).weights);
+        assertEquals("9:30am-6pm", r.dayparts.get(1).name);
+        assertTrue(r.dayparts.get(1).weights.containsKey("art"));
+        assertTrue(r.dayparts.get(1).weights.containsKey("photos"));
+        assertEquals("6pm-7pm", r.dayparts.get(2).name);
+        assertEquals(Collections.singletonMap("nyt", 1.0), r.dayparts.get(2).weights);
+        ScheduleDaypart night = r.dayparts.get(3);
+        assertEquals("7pm-6am", night.name);
+        assertEquals(Collections.singletonMap("art", 1.0), night.weights);
+        assertTrue(covers(night, 3, 23, 0));
+        assertTrue(covers(night, 3, 5, 59));
+        assertFalse(covers(night, 3, 6, 0));
+    }
+
+    @Test
+    public void aRestOfTheDayPartStopsTheLastPartWrapping() {
+        ScheduleSentence.Result r = parse("news from 6am to 9am, art after 7pm, otherwise photos");
+        assertEquals("7pm-midnight", r.dayparts.get(1).name);
+        assertTrue(r.dayparts.get(2).isDefault());
+    }
+
+    @Test
+    public void twoBareHoursShareAHalfOfTheDay() {
+        ScheduleSentence.Result r = parse("news from 6 to 9, art after 7pm");
+        assertEquals("6am-9am", r.dayparts.get(0).name);
+        assertEquals("7pm-6am", r.dayparts.get(1).name);
+        assertTrue(r.notes.toString().contains("6am-9am"));
+        assertEquals("1pm-5pm", parse("art from 1 to 5").dayparts.get(0).name);
+    }
 }
