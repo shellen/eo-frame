@@ -301,6 +301,9 @@ public class WebServer {
         if (path.equals("/settings")) {
             return "simpleSettings";
         }
+        if (path.equals("/schedule/parse")) {
+            return "scheduleParse";
+        }
         if (path.equals("/state")) {
             return "state";
         }
@@ -738,6 +741,15 @@ public class WebServer {
                     return;
                 }
                 handleSimpleSettings(headers, is, os);
+                break;
+            }
+
+            case "scheduleParse": {
+                if (!method.equals("POST")) {
+                    send(os, 405, "text/plain", "method not allowed");
+                    return;
+                }
+                handleScheduleParse(headers, is, os);
                 break;
             }
 
@@ -1312,6 +1324,77 @@ public class WebServer {
      * {@code {"interval":5,"quietHours":["* 20-23,0-7 * * *"],"timeZone":"America/Los_Angeles"}},
      * every field optional.
      */
+    /** A sentence is short; this bounds what one request can hand the grammar. */
+    static final int MAX_SCHEDULE_SENTENCE_BYTES = 4096;
+
+    /**
+     * {@code POST /schedule/parse}: reads {"text": "..."} and answers the dayparts that sentence
+     * describes, without saving anything. The page shows the result as an ordinary daypart list
+     * the operator can still edit, and only {@code POST /settings} writes it. Read-only, so it
+     * needs neither the configuration token nor the same-origin check; it reads the configured
+     * backends' ids and types and nothing else from the configuration.
+     */
+    private void handleScheduleParse(Map<String, String> headers, InputStream is, OutputStream os)
+            throws IOException {
+        long declared = parseLongLenient(headers.get("content-length"));
+        if (declared < 0 || declared > MAX_SCHEDULE_SENTENCE_BYTES) {
+            sendJson(os, 413, errorJson("sentence missing or too long"));
+            return;
+        }
+        String text;
+        try {
+            JsonObject req = com.google.gson.JsonParser
+                    .parseString(new String(readAll(is, declared), UTF_8)).getAsJsonObject();
+            text = req.get("text").getAsString();
+        } catch (Exception e) {
+            sendJson(os, 400, errorJson("expected {\"text\": \"...\"}"));
+            return;
+        }
+        List<ScheduleSentence.Backend> backends = new ArrayList<>();
+        try {
+            JsonObject cfg = com.google.gson.JsonParser
+                    .parseString(controller.exportConfigurationJson()).getAsJsonObject();
+            if (cfg.has("backends") && cfg.get("backends").isJsonArray()) {
+                for (com.google.gson.JsonElement el : cfg.getAsJsonArray("backends")) {
+                    JsonObject b = el.getAsJsonObject();
+                    if (b.has("enabled") && !b.get("enabled").isJsonNull()
+                            && !b.get("enabled").getAsBoolean()) {
+                        continue;
+                    }
+                    String id = b.has("id") && !b.get("id").isJsonNull()
+                            ? b.get("id").getAsString() : "";
+                    String type = b.has("type") && !b.get("type").isJsonNull()
+                            ? b.get("type").getAsString() : "";
+                    backends.add(new ScheduleSentence.Backend(id, type));
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "schedule/parse: could not read backends", e);
+        }
+        sendJson(os, 200, scheduleParseJson(ScheduleSentence.parse(text, backends)));
+    }
+
+    /** The answer's shape, separate so a JVM test can read it without a socket. */
+    static JsonObject scheduleParseJson(ScheduleSentence.Result r) {
+        JsonObject o = new JsonObject();
+        o.addProperty("ok", true);
+        o.add("schedules", new com.google.gson.Gson().toJsonTree(r.dayparts));
+        if (r.musicTakeover != null) {
+            o.addProperty("musicTakeover", r.musicTakeover);
+        }
+        JsonArray nu = new JsonArray();
+        for (String w : r.notUnderstood) {
+            nu.add(w);
+        }
+        o.add("notUnderstood", nu);
+        JsonArray notes = new JsonArray();
+        for (String n : r.notes) {
+            notes.add(n);
+        }
+        o.add("notes", notes);
+        return o;
+    }
+
     private void handleSimpleSettings(Map<String, String> headers, InputStream is, OutputStream os)
             throws IOException {
         long declared = parseLongLenient(headers.get("content-length"));
