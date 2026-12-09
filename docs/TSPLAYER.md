@@ -30,7 +30,7 @@ What the original and the fallback both fail on is tagged `EO1_INCOMPATIBLE` —
 
 | Path | Role |
 |------|------|
-| [`app/src/main/jniLibs/armeabi-v7a/libTsPlayer-jni.so`](../app/src/main/jniLibs/armeabi-v7a/libTsPlayer-jni.so) | Git LFS native player (from EO APK) |
+| `app/src/main/jniLibs/armeabi-v7a/libTsPlayer-jni.so` | **Not in this repository** (see Packaging notes). A copy from your own EO2 placed here is used by a local build |
 | [`com.example.tsplayer.TsPlayerNative`](../app/src/main/java/com/example/tsplayer/TsPlayerNative.java) | JNI wrapper + `isAvailable()` |
 | [`TsVideoView`](../app/src/main/java/com/aphex3k/eo1/TsVideoView.java) | SurfaceHolder lifecycle |
 | [`VideoPlayerController`](../app/src/main/java/com/aphex3k/eo1/VideoPlayerController.java) | Shared API for Ts + MediaPlayer |
@@ -409,7 +409,15 @@ To force MediaPlayer only: set `buildConfigField "boolean", "USE_TSPLAYER", "fal
 ## Packaging notes
 
 - ABI: **armeabi-v7a** only (matches release `abiFilters`)
-- ~9.7 MB LFS `.so` (same blob as EO2 `/system/lib/libTsPlayer-jni.so`)
+- **This repository ships no `.so`.** The library is Electric Objects / Amlogic code, so it is not
+  distributed from here, and `app/src/main/jniLibs/` is gitignored so a copy cannot be committed by
+  accident. Upstream tracked it in Git LFS, but neither this fork nor upstream serves that object any
+  more, and every APK built from this fork (2.0.7 through 2.0.16) packaged the 132-byte LFS pointer
+  instead — so frames have always played video through the MediaPlayer fallback, and a build without
+  the file behaves the same way: `System.loadLibrary` throws, `TsPlayerNative.isAvailable()` is false.
+  To try TsPlayer on an EO2, copy the ~9.7 MB original off the frame
+  (`adb pull /system/lib/libTsPlayer-jni.so app/src/main/jniLibs/armeabi-v7a/`) and build locally;
+  never publish that APK
 - ProGuard keeps `com.example.tsplayer.TsPlayerNative`
 - Depends on Amlogic system services (`libmedia`, `libsystemwriteservice`, `/dev/amstream*`) — will not work as primary on generic Android
 - **Not on an EO1, and this is a hardware fact.** Until 2026-11 the EO1's absence of TsPlayer was

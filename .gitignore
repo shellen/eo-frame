@@ -24,3 +24,8 @@ configuration.json
 .claude/pr-screenshots/
 /update-out/
 /deploy-backups/
+
+# Vendor native libraries (libTsPlayer-jni.so is Electric Objects / Amlogic code).
+# Not distributed from this repository: a copy pulled off your own EO2 may be
+# placed here for a local build, and must never be committed.
+app/src/main/jniLibs/
