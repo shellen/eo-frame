@@ -39,7 +39,7 @@ stated figure starts lying the week it ships. Link `Releases/latest` instead of 
 
 Gitignored (do not commit): `configuration.json`, `ffmpeg/`, large parts of `EO2/`.
 
-Git LFS (tracked): `app/src/main/jniLibs/armeabi-v7a/libTsPlayer-jni.so` (Amlogic TsPlayer from original EO APK). `gradle/wrapper/gradle-wrapper.jar` is deliberately **not** LFS (see the `.gitattributes` override) — this repo is a GitHub fork and forks cannot serve their own LFS objects, so the wrapper must be a regular git object or Actions checkouts 404 on its LFS oid.
+**Not shipped:** `app/src/main/jniLibs/armeabi-v7a/libTsPlayer-jni.so` (Amlogic TsPlayer from the original EO APK) is proprietary vendor code, so this fork carries no copy — `app/src/main/jniLibs/` is gitignored, every build falls back to MediaPlayer exactly as every earlier build did (they packaged the LFS pointer, not the library), and a copy pulled off an operator's own EO2 may be dropped in for a local build only; see docs/TSPLAYER.md "Packaging notes". `gradle/wrapper/gradle-wrapper.jar` is deliberately **not** LFS (see the `.gitattributes` override) — this repo is a GitHub fork and forks cannot serve their own LFS objects, so the wrapper must be a regular git object or Actions checkouts 404 on its LFS oid.
 
 ## Tech stack & hard constraints
 
