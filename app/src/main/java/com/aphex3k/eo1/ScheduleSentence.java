@@ -87,6 +87,7 @@ public final class ScheduleSentence {
             {"spotify", DaypartRule.KIND_SPOTIFY},
             {"album art", DaypartRule.KIND_MUSIC},
             {"album covers", DaypartRule.KIND_MUSIC},
+            {"covers", DaypartRule.KIND_MUSIC},
             {"album cover", DaypartRule.KIND_MUSIC},
             {"now playing", DaypartRule.KIND_MUSIC},
             {"music page", DaypartRule.KIND_MUSIC},
@@ -106,7 +107,8 @@ public final class ScheduleSentence {
             "mostly", "mainly", "primarily", "lots", "lot", "some", "little", "bit", "occasional",
             "occasionally", "few", "more", "less", "time", "times", "be", "is", "are", "at",
             "from", "between", "until", "till", "til", "before", "after", "for", "all", "other",
-            "rest", "otherwise", "everything", "else", "stuff", "things", "but", "random",
+            "rest", "otherwise", "back", "again", "return", "returning", "start", "starts",
+            "around", "about", "always", "anytime", "whenever", "everything", "else", "stuff", "things", "but", "random",
             "rotate", "rotating", "cycle", "between", "keep", "use", "do", "s", "you",
     };
 
@@ -123,10 +125,24 @@ public final class ScheduleSentence {
     private static final Pattern MUSIC_SHOW = Pattern.compile(
             "\\b(?:album|lyrics|music page|now playing|music|cover|takes? over|switch)\\b");
 
+    private static final Pattern MUSIC_BREAK = Pattern.compile(
+            "\\b(?:break|breaks|cut|cuts|jump|jumps|barge|butt)\\s+in\\b(?:\\s+with\\b)?"
+                    + "|\\binterrupt(?:s|ing)?\\b(?:\\s+with\\b)?");
+    private static final Pattern MUSIC_WORDS = Pattern.compile(
+            "\\b(?:album art|album covers?|covers?|lyrics|now playing|music page|music)\\b");
+    private static final Pattern BREAK_FILLER = Pattern.compile(
+            "\\b(?:always|anytime|any time|whenever|when(?:ever)? (?:it's|music is) playing"
+                    + "|the|or|and|with|show|showing)\\b");
+    private static final Pattern THROUGH_DAY = Pattern.compile(
+            "\\b(?:through(?:out)?|during|for|all through)\\s+the\\s+day\\b"
+                    + "|\\ball day long\\b");
+
     private static final Pattern CLAUSE_SPLIT = Pattern.compile(
             "[.;!\\n]+|\\band then\\b|\\bthen\\b|\\bafter that\\b|\\bafterwards\\b|\\blater\\b"
                     + "|\\bbut\\b"
                     + "|,(?=[^,.;!]*\\b(?:otherwise|the rest|any other time|all other times)\\b)"
+                    + "|,(?=\\s*(?:around|about|at|after|from|by|starting|since|in the"
+                    + "|during|at night|overnight|on weekends|on weekdays)\\b)"
                     + "|,?\\s*\\band\\b\\s+(?=(?:from|between|after|until|till|before|in the"
                     + "|during|on weekends|on weekdays|on weekend|at night|overnight|evenings?"
                     + "|mornings?|afternoons?|nights?|otherwise|the rest)\\b)");
@@ -142,7 +158,8 @@ public final class ScheduleSentence {
     private static final Pattern UNTIL = Pattern.compile(
             "\\b(?:until|till|til|before|up to|up until|through)\\s+" + T + "(?![\\w:])");
     private static final Pattern AFTER = Pattern.compile(
-            "\\b(?:after|from|starting at|starting|since|beginning at|at)\\s+" + T
+            "\\b(?:after|from|starting at|starting around|starting|since|beginning at"
+                    + "|at around|at about|around|about|by|at)\\s+" + T
                     + "(?![\\w:])");
     private static final Pattern HOLD = Pattern.compile(
             "\\b(?:for|hold(?:ing)?(?: it)? for|stay(?:ing)? for)\\s+(\\d{1,3})\\s*"
@@ -243,7 +260,11 @@ public final class ScheduleSentence {
         }
 
         List<Clause> clauses = new ArrayList<>();
+        List<String> parts = new ArrayList<>();
         for (String part : CLAUSE_SPLIT.split(s)) {
+            splitTimedCommas(part, parts);
+        }
+        for (String part : parts) {
             String t = part.trim().replaceAll("^[,\\s]+|[,\\s]+$", "");
             if (t.isEmpty()) {
                 continue;
@@ -258,6 +279,30 @@ public final class ScheduleSentence {
         return r;
     }
 
+    private static final Pattern TIME_HINT = Pattern.compile(
+            "\\b(?:\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?|noon|midnight|mornings?|afternoons?"
+                    + "|evenings?|nights?|overnight)\\b");
+
+    /**
+     * "news from 6 to 9, art after 7pm" is two parts, while "gen art, photos and news" is one
+     * list: a comma separates parts only when the text on both sides names a time.
+     */
+    private static void splitTimedCommas(String part, List<String> out) {
+        String[] pieces = part.split(",");
+        StringBuilder cur = new StringBuilder();
+        for (String piece : pieces) {
+            if (cur.length() > 0 && TIME_HINT.matcher(cur).find()
+                    && TIME_HINT.matcher(piece).find()) {
+                out.add(cur.toString());
+                cur.setLength(0);
+            } else if (cur.length() > 0) {
+                cur.append(',');
+            }
+            cur.append(piece);
+        }
+        out.add(cur.toString());
+    }
+
     // ---- normalizing ----------------------------------------------------------------------
 
     static String normalize(@Nullable String text) {
@@ -269,6 +314,7 @@ public final class ScheduleSentence {
         s = s.replaceAll("[‐-―−]", "-");
         s = s.replace(' ', ' ').replace(' ', ' ');
         s = s.replace("&", " and ");
+        s = s.replaceAll("\\bthru\\b", "through");
         s = s.replaceAll("\\ba\\.?\\s?m\\.?(?=[^a-z]|$)", "am");
         s = s.replaceAll("\\bp\\.?\\s?m\\.?(?=[^a-z]|$)", "pm");
         // 9.30 → 9:30, before "." becomes a clause break.
@@ -285,6 +331,35 @@ public final class ScheduleSentence {
         Clause c = new Clause();
         c.text = text;
         c.work = " " + text + " ";
+
+        // "Always break in with album art": album art only exists while music plays, so this
+        // is the music takeover in other words, not a part of the day.
+        Matcher bm = MUSIC_BREAK.matcher(c.work);
+        if (bm.find() && MUSIC_WORDS.matcher(c.work).find()) {
+            c.consume(bm);
+            for (Pattern p : new Pattern[] {MUSIC_WORDS, BREAK_FILLER}) {
+                Matcher x = p.matcher(c.work);
+                while (x.find()) {
+                    c.consume(x);
+                }
+            }
+            if (r.musicTakeover == null) {
+                r.musicTakeover = true;
+                r.notes.add("While music plays, the music page takes over the frame.");
+            }
+            for (String word : leftovers(c.work)) {
+                if (!r.notUnderstood.contains(word)) {
+                    r.notUnderstood.add(word);
+                }
+            }
+            return null;
+        }
+
+        // "Through the day" adds nothing: an untimed part already runs until the next one.
+        Matcher td = THROUGH_DAY.matcher(c.work);
+        while (td.find()) {
+            c.consume(td);
+        }
 
         Matcher m = DEFAULT_WORDS.matcher(c.work);
         while (m.find()) {
@@ -653,6 +728,18 @@ public final class ScheduleSentence {
         }
         boolean sa = ta[2] == 1 || ta[2] == 2;
         boolean sb = tb[2] == 1 || tb[2] == 2;
+        // "6 to 9" with no am/pm anywhere: both ends sit in the same half of the day, the
+        // morning when it starts at 6 or later, and the reading is said out loud.
+        if (period == null && ta[2] == 0 && tb[2] == 0 && ta[0] >= 1 && tb[0] <= 11
+                && ta[0] < tb[0]) {
+            int half = ta[0] >= 6 ? 1 : 2;
+            Result scratch = new Result();
+            int start = minutes(ta, half, null, scratch, a);
+            int end = minutes(tb, half, null, scratch, b);
+            r.notes.add("Read \"" + a.trim() + " to " + b.trim() + "\" as " + clock(start) + "-"
+                    + clock(end) + ".");
+            return new int[] {start, end};
+        }
         if (sa == sb || ta[2] >= 3 || tb[2] >= 3 || ta[0] > 12 || tb[0] > 12 || ta[0] == 0
                 || tb[0] == 0) {
             return new int[] {asStart(resolve(a, period, r)), asEnd(resolve(b, period, r))};
@@ -687,6 +774,19 @@ public final class ScheduleSentence {
             }
             if (c.end != null && c.end < 0) {
                 c.end = null;
+            }
+        }
+        // A sentence that walks through a day ("news from 6, ..., art from 7pm") and names no
+        // rest-of-the-day part means its last part runs until the first one starts again.
+        Integer dayStart = null;
+        boolean namesDefault = false;
+        for (int i = 0; i < clauses.size(); i++) {
+            Clause c = clauses.get(i);
+            if (dayStart == null && c.start != null) {
+                dayStart = c.start;
+            }
+            if (c.defaultHint || (!c.timed() && i == clauses.size() - 1)) {
+                namesDefault = true;
             }
         }
         List<ScheduleDaypart> timed = new ArrayList<>();
@@ -726,7 +826,16 @@ public final class ScheduleSentence {
                 }
             }
             if (c.end == null) {
-                c.end = next != null && next.start != null ? next.start : DAY;
+                if (next != null && next.start != null) {
+                    c.end = next.start;
+                } else if (next == null && !namesDefault && dayStart != null && dayStart > 0
+                        && !dayStart.equals(c.start) && i > 0) {
+                    c.end = dayStart;
+                    r.notes.add("\"" + c.text + "\" runs until " + clock(dayStart)
+                            + ", when the day starts again.");
+                } else {
+                    c.end = DAY;
+                }
             }
             if (c.start.equals(c.end) || (c.start == 0 && c.end == DAY)) {
                 if (c.start == 0 && c.end == DAY && "*".equals(c.days)) {

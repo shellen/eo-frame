@@ -56,12 +56,15 @@ albums you've been playing. There are no accounts, no subscription and no cloud 
   - sources: *photos/pictures*, *gen art/art*, *NYT/news/front page*, *Spotify/album grids*,
     *music/lyrics/album art/now playing*, and your library names (*Immich*, *Flickr*);
   - times: *7am*, *9:30*, *noon*, *midnight*, *from 7 to 9*, *7-9am*, *until 9:30*, *after 6pm*,
+    *around 6pm*,
     *mornings* (6-noon), *afternoons* (noon-5), *evenings* (5-10), *at night* (10pm-6am);
   - days: *weekdays*, *weekends*, *on Mondays and Fridays*;
   - how much: *mostly* / *some* (otherwise an even mix), and holds: *news for 10 minutes*;
-  - the rest of the day: *then ...* or *otherwise ...* with no time;
+  - the rest of the day: *then ...* or *otherwise ...* with no time. If you walk through the day
+    and name no rest-of-the-day part, the last part runs overnight until the first one starts;
   - music: *if music is playing, show the lyrics* turns the music takeover on, and *when music
-    plays, don't switch* turns it off.
+    plays, don't switch* turns it off. *Always break in with album art* means the same as the
+    first.
 - **Look after the frame:** update it, restart the app or reboot the frame from the Frame tab,
   no computer needed. Install an APK from the phone, or, once the frame has an update address,
   tap **Check for updates** to have it fetch the newest build from that address itself. An update left waiting that's older than what's running is cleared on its
