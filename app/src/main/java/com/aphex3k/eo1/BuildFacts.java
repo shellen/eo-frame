@@ -37,7 +37,7 @@ public final class BuildFacts {
      * than the keystore alone, so the value cannot drift from what actually signed a release.
      */
     public static final String RELEASE_CERT_SHA256 =
-            "47d2d2778bb9047ca8ee360e70deed2195c1e44d64f5f67d23f018727764ba94";
+            "4e5958a7099d2c2e9a898b1da0b0daa662601ff9173398e8887ab78cb53900fb";
 
     private static final String UNKNOWN = "unknown";
 
