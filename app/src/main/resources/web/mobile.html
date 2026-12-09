@@ -211,6 +211,13 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;bac
 .dpfoot{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
 .dpfoot small{color:var(--muted);font-size:13px}
 .dpbar{display:flex;gap:8px;justify-content:space-between}
+.dpsay{margin-bottom:12px}
+.dpsay textarea{display:block;box-sizing:border-box;width:100%;font:inherit;font-size:14px;color:var(--ink);background:var(--bg);border:1px solid var(--ink);border-radius:6px;padding:8px 10px;margin-bottom:8px;resize:vertical}
+.dpsay .dpbar{align-items:center}
+.dpsay .dpbar small{color:var(--muted);font-size:13px}
+#dpHeard{margin-top:10px;font-size:13px;color:var(--muted)}
+#dpHeard ul{margin:4px 0 0;padding-left:18px}
+#dpHeard .miss{color:var(--ink)}
 .dpnow{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
 
 /* extras */
@@ -519,6 +526,11 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
     <div class="setrow" id="dpRow">
       <div class="setlabel"><span>Times of day <small id="dpSummary"></small></span></div>
       <p class="dphelp">Choose what shows more often at certain times, for example the front page in the morning. It stays random within each time. A hold keeps one picture up longer.</p>
+      <div class="dpsay">
+        <textarea id="dpText" rows="3" maxlength="600" placeholder="Or describe it: news in the mornings until 9:30, then gen art and photos. If music is playing, show the album art."></textarea>
+        <div class="dpbar"><small>Nothing is saved until you press Save.</small><button class="btn small" id="dpParse">Understand</button></div>
+        <div id="dpHeard" hidden></div>
+      </div>
       <div id="dpList"></div>
       <div class="dpbar"><button class="btn small" id="dpAdd">Add a time</button><button class="btn small go" id="dpSave" hidden>Save</button></div>
     </div>
@@ -1266,6 +1278,29 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
     dayparts.push(first ? {name: "Morning", when: [dpCron(6, 9, "*")], weights: {nyt: 3, photos: 1}} : {when: [dpCron(18, 22, "*")], weights: {photos: 1}});
     dpMark(); renderDayparts(dpActive);
   };
+  var dpMusic = null;   // what a sentence said about music, saved with the parts
+  $("dpParse").onclick = function(){
+    var text = $("dpText").value.trim();
+    if (!text) { toast("Type a sentence first"); return; }
+    $("dpParse").disabled = true;
+    fetch("/schedule/parse", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({text: text})})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        $("dpParse").disabled = false;
+        if (!j || !j.ok) { toast("Couldn’t read that: " + ((j && (j.msg || j.error)) || "error"), 4000); return; }
+        var box = $("dpHeard"), html = "";
+        var esc = function(t){ return String(t).replace(/[&<>"]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]; }); };
+        if (j.notUnderstood && j.notUnderstood.length) html += '<div class="miss">Didn’t understand: ' + j.notUnderstood.map(function(w){ return "“" + esc(w) + "”"; }).join(", ") + "</div>";
+        if (j.notes && j.notes.length) html += "<ul>" + j.notes.map(function(n){ return "<li>" + esc(n) + "</li>"; }).join("") + "</ul>";
+        box.innerHTML = html; box.hidden = !html;
+        dpMusic = typeof j.musicTakeover === "boolean" ? j.musicTakeover : null;
+        if (!j.schedules || !j.schedules.length) { if (dpMusic !== null) dpMark(); return; }
+        dayparts = j.schedules;
+        dpMark(); renderDayparts(dpActive);
+        toast("Here’s what I understood. Press Save to keep it.", 3500);
+      })
+      .catch(function(){ $("dpParse").disabled = false; toast("Can’t reach the frame"); });
+  };
   $("dpSave").onclick = function(){
     // A set-times part is matched first; the fallback goes last so it cannot hide one.
     var list = dayparts.filter(function(d){ return d.when && d.when.length; }).concat(dayparts.filter(function(d){ return !d.when || !d.when.length; }).slice(0, 1));
@@ -1273,7 +1308,10 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
     $("dpSave").disabled = true;
     saveSettings({schedules: list}, list.length ? "Times of day saved" : "Times of day cleared").then(function(ok){
       $("dpSave").disabled = false;
-      if (ok) { dpDirty = false; $("dpSave").hidden = true; loadDayparts(); }
+      if (ok && dpMusic !== null && dpMusic !== (sources.musicTakeover !== false)) {
+        saveSources({musicTakeover: dpMusic}, dpMusic ? "Music takes over while playing" : "Music stays in the rotation");
+      }
+      if (ok) { dpDirty = false; dpMusic = null; $("dpSave").hidden = true; loadDayparts(); }
     });
   };
   var dpActive = "";

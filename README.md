@@ -47,6 +47,21 @@ albums you've been playing. There are no accounts, no subscription and no cloud 
   The frame's configuration editor takes the same thing as JSON (`schedules` in
   [configuration_example.json](configuration_example.json)), including any cron the phone page
   can't express, which it shows as written and leaves alone.
+- **Describe it in a sentence:** above the times-of-day list, type something like *"News in the
+  mornings until 9:30, then a mixture of gen art and photos. If music is playing, show the album
+  art."* and press **Understand**. The frame turns it into the same list, which you can still
+  edit, and nothing is saved until you press **Save**. It is a fixed set of phrases, not an AI,
+  so it says what it assumed ("read 5 as 5pm") and quotes back any word it didn't understand.
+  It knows:
+  - sources: *photos/pictures*, *gen art/art*, *NYT/news/front page*, *Spotify/album grids*,
+    *music/lyrics/album art/now playing*, and your library names (*Immich*, *Flickr*);
+  - times: *7am*, *9:30*, *noon*, *midnight*, *from 7 to 9*, *7-9am*, *until 9:30*, *after 6pm*,
+    *mornings* (6-noon), *afternoons* (noon-5), *evenings* (5-10), *at night* (10pm-6am);
+  - days: *weekdays*, *weekends*, *on Mondays and Fridays*;
+  - how much: *mostly* / *some* (otherwise an even mix), and holds: *news for 10 minutes*;
+  - the rest of the day: *then ...* or *otherwise ...* with no time;
+  - music: *if music is playing, show the lyrics* turns the music takeover on, and *when music
+    plays, don't switch* turns it off.
 - **Look after the frame:** update it, restart the app or reboot the frame from the Frame tab,
   no computer needed. Install an APK from the phone, or, once the frame has an update address,
   tap **Check for updates** to have it fetch the newest build from that address itself. An update left waiting that's older than what's running is cleared on its
