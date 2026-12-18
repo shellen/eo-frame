@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daily New York Times print front page for an Electric Objects frame, optionally glitched.
+"""Daily New York Times print front page for an Electric Objects frame, optionally glitched or corrupted.
 
 Downloads today's front-page scan (falls back up to 3 days if it isn't published yet), renders
 it at the frame's 1080x1920, and writes one of:
@@ -180,7 +180,7 @@ def make_gif(img, seed):
             durations.append(int(rng.integers(50, 110)))
         frames.append(img)
         durations.append(int(rng.integers(2500, 7000)))
-    # one shared palette from the clean page plus a glitch frame keeps colors stable between frames
+    # one shared palette from the clean page plus a corruption frame keeps colors stable between frames
     sample = Image.new("RGB", (W, H * 2)); sample.paste(img, (0, 0)); sample.paste(frames[1], (0, H))
     pal = sample.quantize(colors=256, method=Image.Quantize.MEDIANCUT)
     q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]

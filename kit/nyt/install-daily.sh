@@ -1,7 +1,7 @@
 #!/bin/bash
 # install-daily.sh — put the NYT front page on the frame every day, from this Mac.
 #
-#   bash install-daily.sh 192.168.1.50 [gif|glitch|clean]
+#   bash install-daily.sh 192.168.1.50 [gif|corrupt|glitch|clean]
 #
 # Installs Python packages into ~/.eo2-nyt (a private virtualenv), then a launchd job that runs
 # at 6:10, 9:10 and 12:10 local time. A run that finds today's page already on the frame does
@@ -16,7 +16,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     launchctl unload "$PLIST" 2>/dev/null || true
     rm -f "$PLIST"; echo "Removed the daily job. (Python files remain in $HOME_DIR.)"; exit 0
 fi
-IP="${1:?usage: bash install-daily.sh FRAME_IP [gif|glitch|clean]}"
+IP="${1:?usage: bash install-daily.sh FRAME_IP [gif|corrupt|glitch|clean]}"
 STYLE="${2:-gif}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
