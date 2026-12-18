@@ -83,8 +83,9 @@ albums you've been playing. There are no accounts, no subscription and no cloud 
 
 ![The three live music styles: Kinetic Type, Liquid Light and Album Wall](docs/eo-frame/spotify.jpg)
 
-- **The New York Times front page.** Today's print front page, clean, glitched, or as an
-  animated glitch GIF. Your phone fetches and renders it, and it replaces yesterday's.
+- **The New York Times front page.** Today's print front page: clean, glitched, as *Ode to
+  Corruption* (after Colin Strohm's [Corruption of the Day](https://arttarrat.com/cotd), 2017–2021),
+  or as an animated GIF that flashes it. Your phone fetches and renders it, and it replaces yesterday's.
 - **Spotify, live.** Connect once from your phone and the frame keeps up with your music on its
   own. Three animated now-playing styles: **Kinetic Type** (a bold typographic poster that
   re-flows as tracks change), **Liquid Light** (the cover's colors flowing behind it) and
