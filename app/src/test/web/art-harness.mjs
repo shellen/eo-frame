@@ -35,7 +35,8 @@ function recordingContext(log) {
 }
 
 // Loads art.html for ?style=<style>&seed=<seed> and returns a driver: frame() draws the next frame
-// one 30 fps tick later, jump(ms) moves the clock without drawing, frames lists each frame's call count.
+// one 30 fps tick later (or gapMs later), jump(ms) moves the clock without drawing, frames lists each
+// frame's call count.
 export function loadArt(style, seed) {
   const log = [];
   let clock = 1000, pending = null, frameStart = 0;
@@ -61,8 +62,8 @@ export function loadArt(style, seed) {
   return {
     window,
     log,
-    frame() {
-      clock += FRAME_MS;
+    frame(gapMs = FRAME_MS) {
+      clock += gapMs;
       frameStart = log.length;
       pending();
       frames.push(log.length - frameStart);
