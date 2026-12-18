@@ -4,9 +4,11 @@
 Downloads today's front-page scan (falls back up to 3 days if it isn't published yet), renders
 it at the frame's 1080x1920, and writes one of:
 
-  clean   a sharp still JPEG
-  glitch  a single glitched JPEG
-  gif     an animated GIF: the clean page holds, then short glitch bursts (default)
+  clean    a sharp still JPEG
+  glitch   a single glitched JPEG
+  corrupt  "Ode to Corruption": a still after Colin Strohm's Corruption of the Day
+           (2017-2021), https://arttarrat.com/cotd
+  gif      an animated GIF: the clean page holds, then short bursts of corruption (default)
 
 With --frame IP it uploads the result to the frame's web page and removes the previous day's
 file, so exactly one front page is ever in rotation.
@@ -174,7 +176,7 @@ def make_gif(img, seed):
         for k in range(int(rng.integers(3, 7))):
             j = int(rng.integers(-40, 40))                    # the strip jitters a little per frame
             zone = (max(0, zy + j), min(H, zy + zh + j))
-            frames.append(glitch(img, rng, strength=float(rng.uniform(0.5, 1.6)), zone=zone))
+            frames.append(corrupt(img, rng, strength=float(rng.uniform(0.5, 1.6)), zone=zone))
             durations.append(int(rng.integers(50, 110)))
         frames.append(img)
         durations.append(int(rng.integers(2500, 7000)))
@@ -216,7 +218,7 @@ def upload(ip, name, blob):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--style", choices=["clean", "glitch", "gif"], default="gif")
+    ap.add_argument("--style", choices=["clean", "glitch", "corrupt", "gif"], default="gif")
     ap.add_argument("--date", help="YYYY-MM-DD (default: today, falling back to earlier days)")
     ap.add_argument("--frame", metavar="IP", help="upload to this frame and replace yesterday's page")
     ap.add_argument("--out", default=".", help="folder to also save the file in (default: here)")
@@ -229,6 +231,8 @@ def main():
         ext, blob = "jpg", _jpeg(page)
     elif args.style == "glitch":
         ext, blob = "jpg", _jpeg(glitch(page, np.random.default_rng(seed), 1.3))
+    elif args.style == "corrupt":
+        ext, blob = "jpg", _jpeg(corrupt(page, np.random.default_rng(seed)))
     else:
         ext, blob = "gif", make_gif(page, seed)
     name = "%s%s.%s" % (PREFIX, day.isoformat(), ext)
