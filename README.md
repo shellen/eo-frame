@@ -76,8 +76,9 @@ albums you've been playing. There are no accounts, no subscription and no cloud 
 
 ![Eight of the generative art styles](docs/eo-frame/generative-art.jpg)
 
-- **Generative art.** Twelve animated styles (watercolor washes, Bauhaus blocks, rolling hills,
-  drifting dots, contour rings, a striped sunset and more) drawn live on the frame. Every time a
+- **Generative art.** Seventeen animated styles (watercolor washes, Bauhaus blocks, rolling hills,
+  drifting dots, contour rings, a striped sunset and more) drawn live on the frame. A winter edition
+  adds Snowfall, Snow Crystal, Hearth, Woodland (a fox, a rabbit and an owl) and Tree Lights. Every time a
   piece comes up it picks a new style and seed, so it's never the same twice. Pick which styles
   you like, preview them on your phone, and keep any frame you love as a still.
 
