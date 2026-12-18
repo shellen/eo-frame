@@ -45,3 +45,13 @@ for (const id of WINTER) {
     }
   });
 }
+
+test("the page script stays ES5, which is all the frame's 2013 browser runs", async () => {
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../../main/resources/web/art.html", import.meta.url), "utf8");
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)[1].replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "").replace(/'(?:[^'\\\n]|\\.)*'/g, "''");
+  for (const [what, re] of [["arrow function", /=>/], ["let", /\blet\s/], ["const", /\bconst\s/], ["template string", /`/],
+    ["class", /\bclass\s+[A-Z]/], ["spread or rest", /\.\.\.[A-Za-z_]/], ["for...of", /\bfor\s*\([^;)]*\bof\b/]]) {
+    assert.doesNotMatch(script, re, `art.html uses ${what}`);
+  }
+});
