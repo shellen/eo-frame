@@ -101,6 +101,68 @@ def glitch(img, rng, strength=1.0, zone=None):
     return Image.fromarray(full)
 
 
+# ---------------------------------------------------------------- ode to corruption
+def _smooth_walk(rng, n, step, scale):
+    """A slow random curve n long, eased between knots: the page drifting under a scanner head."""
+    knots = rng.normal(0, scale, n // step + 2)
+    t = np.arange(n) / step
+    i = np.floor(t).astype(int)
+    f = (1 - np.cos(np.pi * (t - i))) / 2
+    return knots[i] * (1 - f) + knots[i + 1] * f
+
+
+def _shift(plate, dy, dx):
+    """Move a plate without wrapping: what slides off is gone, what slides in is bare paper."""
+    h, w = plate.shape
+    out = np.zeros_like(plate)
+    if abs(dy) >= h or abs(dx) >= w:
+        return out
+    ys, yd = (slice(0, h - dy), slice(dy, h)) if dy >= 0 else (slice(-dy, h), slice(0, h + dy))
+    xs, xd = (slice(0, w - dx), slice(dx, w)) if dx >= 0 else (slice(-dx, w), slice(0, w + dx))
+    out[yd, xd] = plate[ys, xs]
+    return out
+
+
+def corrupt(img, rng, strength=1.0, zone=None):
+    """Ode to Corruption, after Colin Strohm's Corruption of the Day (2017-2021, arttarrat.com/cotd):
+    the page's C, M and Y ink plates printed out of register, dragged under a scanner and smeared,
+    on yellowed paper. zone=(y0, y1) confines it to one strip; every other row is left as it was."""
+    full = np.asarray(img).copy()
+    y0, y1 = zone or (0, full.shape[0])
+    ink = 1 - full[y0:y1].astype(np.float32) / 255
+    ink = np.clip(ink * 1.15, 0, 1) ** 1.6                    # text keeps full ink, photo midtones lighten
+    h, w, _ = ink.shape
+    out = np.empty_like(ink)
+
+    # misregistration plus scanner drag, one plate at a time
+    spread = int(rng.integers(45, 96)) * strength
+    xw = np.linspace(0, 1, w) ** 1.5                          # the drag grows toward one edge
+    for k, c in enumerate(rng.permutation(3)):
+        dy = int(round((k - 1) * spread)) + int(rng.integers(-12, 13))
+        dx = int(rng.integers(-18, 19))
+        plate = _shift(ink[:, :, c], dy, dx)
+        weight = xw[::-1] if rng.random() < 0.5 else xw
+        drift = _smooth_walk(rng, h, int(rng.integers(40, 121)), rng.uniform(6, 26) * strength)
+        cols = np.clip(np.round(np.arange(w)[None, :] - drift[:, None] * weight[None, :]).astype(int), 0, w - 1)
+        out[:, :, c] = np.take_along_axis(plate, cols, axis=1)
+
+    # smears: a band of one plate dragged sideways (running mean over the last kw columns)
+    for _ in range(int(rng.integers(2, 5))):
+        bh = min(int(rng.integers(12, 91)), h)
+        y = int(rng.integers(0, h - bh + 1))
+        x0 = int(rng.integers(0, w // 2))
+        x1 = min(w, x0 + int(w * rng.uniform(0.2, 0.6)))
+        c = int(rng.integers(0, 3))
+        kw = int(rng.integers(30, 161))
+        band = out[y:y + bh, x0:x1, c]
+        cs = np.cumsum(np.pad(band, ((0, 0), (kw, 0)), mode="edge"), axis=1)
+        out[y:y + bh, x0:x1, c] = (cs[:, kw:] - cs[:, :-kw]) / kw
+
+    out[:, :, 2] = np.maximum(out[:, :, 2], 0.18)              # yellowed paper
+    full[y0:y1] = np.round((1 - np.clip(out, 0, 1)) * 255).astype(np.uint8)
+    return Image.fromarray(full)
+
+
 def make_gif(img, seed):
     """Clean page holds for a while, then a burst; GIF per-frame durations keep frames few, so the
     file stays small and the 2016-era board decodes it smoothly."""
