@@ -2941,6 +2941,9 @@ public class MainActivity extends AppCompatActivity implements BrightnessManager
             cancelWebLoadWatchdog();
             WebPageStatus.rendered(activeWebAssetId, System.currentTimeMillis());
             probeForBlankPage(view, activeWebAssetId);
+            if (url.contains("/art/")) {
+                probeArtTiming(view, activeWebAssetId, true);
+            }
             if (view.getVisibility() != View.VISIBLE) {
                 Log.i(TAG, "onPageFinished: " + url + " rendered while the browser is hidden; retained only");
                 return;
@@ -3030,6 +3033,33 @@ public class MainActivity extends AppCompatActivity implements BrightnessManager
             }
         });
         return true;
+    }
+
+    /**
+     * How smoothly a generative art piece draws on this frame: once a minute while the same piece stays on
+     * screen, read the art page's own frame timing (ART_TIMING, which resets as it is read) into
+     * {@link ArtTiming}. The first read only discards the page's start-up minute.
+     */
+    private void probeArtTiming(WebView view, String assetKey, boolean first) {
+        handler.postDelayed(() -> {
+            if (webView != view || !assetKey.equals(activeWebAssetId)) {
+                return;
+            }
+            try {
+                view.evaluateJavascript("window.ART_TIMING?window.ART_TIMING(true):null", value -> {
+                    if (!first) {
+                        String line = ArtTiming.record(value, System.currentTimeMillis());
+                        if (line != null) {
+                            Log.i(TAG, "art timing: " + line);
+                        }
+                    }
+                });
+            } catch (Throwable t) {
+                Log.w(TAG, "web: art timing probe failed: " + t);
+                return;
+            }
+            probeArtTiming(view, assetKey, false);
+        }, first ? 10_000L : 60_000L);
     }
 
     /**
@@ -5987,6 +6017,7 @@ public class MainActivity extends AppCompatActivity implements BrightnessManager
         o.add("diagnostics", diagnosticsBlockJson());
 
         o.add("telemetry", DeviceTelemetry.snapshot(this));
+        o.add("artTiming", ArtTiming.snapshot());
 
         // Reported on every build, not just debug. This is the block that answers "what is on the screen,
         // and why is it black", and a release frame that cannot say which engine it chose, which rung of
