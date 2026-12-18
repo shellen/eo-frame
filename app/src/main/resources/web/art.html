@@ -2220,6 +2220,39 @@
 
   var startT = null, lastT = 0, FRAME_MS = 1000 / 30 - 2;
 
+  /* How smoothly frames really arrive, read by the frame app through ART_TIMING(reset): the gaps
+     between drawn frames, the ones over 50 ms (late at 30 fps), and the time spent drawing. A gap
+     over a second is a pause (the page was hidden), not a slow frame, and is left out. */
+  var timing, prevDrawnT = null;
+  function newTiming() { return { frames: 0, gaps: 0, wallMs: 0, late: 0, worstGapMs: 0, drawMs: 0, drawMaxMs: 0 }; }
+  timing = newTiming();
+  window.ART_TIMING = function (reset) {
+    var r = {
+      style: style.id, seed: seed, frames: timing.frames, late: timing.late,
+      fps: timing.wallMs > 0 ? Math.round(timing.gaps * 1000 / timing.wallMs * 10) / 10 : 0,
+      worstGapMs: Math.round(timing.worstGapMs * 10) / 10, wallMs: Math.round(timing.wallMs),
+      drawAvgMs: timing.frames ? Math.round(timing.drawMs / timing.frames * 100) / 100 : 0,
+      drawMaxMs: Math.round(timing.drawMaxMs * 100) / 100
+    };
+    if (reset) { timing = newTiming(); }
+    return r;
+  };
+  function recordTiming(tnow, ms) {
+    if (prevDrawnT !== null) {
+      var gap = tnow - prevDrawnT;
+      if (gap <= 1000) {
+        timing.gaps++;
+        timing.wallMs += gap;
+        if (gap > 50) { timing.late++; }
+        if (gap > timing.worstGapMs) { timing.worstGapMs = gap; }
+      }
+    }
+    prevDrawnT = tnow;
+    timing.frames++;
+    timing.drawMs += ms;
+    if (ms > timing.drawMaxMs) { timing.drawMaxMs = ms; }
+  }
+
   function tick() {
     raf(tick);
     var tnow = now();
@@ -2235,6 +2268,7 @@
     window.ART_STATS.frames++;
     window.ART_STATS.totalMs += ms;
     if (ms > window.ART_STATS.maxMs) { window.ART_STATS.maxMs = ms; }
+    recordTiming(tnow, ms);
   }
   tick();
 })();
