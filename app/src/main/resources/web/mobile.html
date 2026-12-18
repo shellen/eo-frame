@@ -1372,9 +1372,61 @@ body.sketch .autorow > span:first-child{font-family:var(--hand);font-size:16px}
       });
     });
   }
+  // corrupt:begin
   function rng32(seed){ return function(){ seed |= 0; seed = seed + 0x6D2B79F5 | 0; var t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
   function rint(r, a, b){ return a + Math.floor(r() * (b - a)); }
   function rnorm(r){ return Math.sqrt(-2 * Math.log(r() || 1e-9)) * Math.cos(2 * Math.PI * r()); }
+  // Ode to Corruption, after Colin Strohm's Corruption of the Day (2017–2021, arttarrat.com/cotd):
+  // the page's C, M and Y ink plates printed out of register, dragged under a scanner and smeared, on
+  // yellowed paper. Rows outside [y0, y1) and every alpha byte are left as they were. Twin of corrupt()
+  // in nyt-frontpage.py: the same algorithm, not the same pixels (different RNGs).
+  function smoothWalk(r, n, step, scale){ // a slow random curve n long, eased between knots
+    var knots = [], i, out = new Float32Array(n);
+    for (i = 0; i < Math.floor(n / step) + 2; i++) knots.push(rnorm(r) * scale);
+    for (i = 0; i < n; i++) { var t = i / step, k = Math.floor(t), f = (1 - Math.cos(Math.PI * (t - k))) / 2; out[i] = knots[k] * (1 - f) + knots[k + 1] * f; }
+    return out;
+  }
+  function corrupt(base, r, strength, y0, y1){
+    var d = new Uint8ClampedArray(base), h = y1 - y0, n = W * h, c, i, k, x, y, p, q;
+    var ink = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+    for (y = 0; y < h; y++) for (x = 0; x < W; x++) { // text keeps full ink, photo midtones lighten
+      p = ((y0 + y) * W + x) * 4; q = y * W + x;
+      for (c = 0; c < 3; c++) ink[c][q] = Math.pow(Math.min(1, (1 - base[p + c] / 255) * 1.15), 1.6);
+    }
+    var order = [0, 1, 2], out = [];
+    for (i = 2; i > 0; i--) { k = rint(r, 0, i + 1); c = order[i]; order[i] = order[k]; order[k] = c; }
+    var spread = rint(r, 45, 96) * strength, xw = new Float32Array(W);
+    for (x = 0; x < W; x++) xw[x] = Math.pow(x / (W - 1), 1.5); // the drag grows toward one edge
+    for (k = 0; k < 3; k++) { // misregistration plus scanner drag, one plate at a time
+      c = order[k];
+      var dy = Math.round((k - 1) * spread) + rint(r, -12, 13), dx = rint(r, -18, 19), flip = r() < 0.5;
+      var drift = smoothWalk(r, h, rint(r, 40, 121), (6 + r() * 20) * strength), src = ink[c], plate = new Float32Array(n);
+      for (y = 0; y < h; y++) {
+        var sy = y - dy; if (sy < 0 || sy >= h) continue; // slid in from outside the zone: bare paper
+        for (x = 0; x < W; x++) {
+          var sx = Math.min(W - 1, Math.max(0, Math.round(x - drift[y] * xw[flip ? W - 1 - x : x]))) - dx;
+          if (sx >= 0 && sx < W) plate[y * W + x] = src[sy * W + sx];
+        }
+      }
+      out[c] = plate;
+    }
+    var smears = rint(r, 2, 5);
+    for (i = 0; i < smears; i++) { // a band of one plate dragged sideways (running mean over kw columns)
+      var bh = Math.min(rint(r, 12, 91), h), by = rint(r, 0, h - bh + 1), x0 = rint(r, 0, Math.floor(W / 2));
+      var x1 = Math.min(W, x0 + Math.floor(W * (0.2 + r() * 0.4))), pl = out[rint(r, 0, 3)], kw = rint(r, 30, 161);
+      for (y = by; y < by + bh; y++) {
+        var seg = pl.slice(y * W + x0, y * W + x1), s = seg[0] * kw;
+        for (x = 0; x < seg.length; x++) { s += seg[x] - (x >= kw ? seg[x - kw] : seg[0]); pl[y * W + x0 + x] = s / kw; }
+      }
+    }
+    for (y = 0; y < h; y++) for (x = 0; x < W; x++) { // recombine on yellowed paper
+      q = y * W + x; p = ((y0 + y) * W + x) * 4;
+      d[p] = 255 * (1 - Math.min(1, out[0][q])); d[p + 1] = 255 * (1 - Math.min(1, out[1][q]));
+      d[p + 2] = 255 * (1 - Math.min(1, Math.max(0.18, out[2][q])));
+    }
+    return d;
+  }
+  // corrupt:end
   // Mirror of nyt-frontpage.py: channel split, torn bands, datamosh blocks, scanlines, in one strip.
   function glitch(base, r, strength, y0, y1){
     var d = new Uint8ClampedArray(base), rowB = W * 4, tmp = new Uint8ClampedArray(rowB), h = y1 - y0;
