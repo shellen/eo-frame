@@ -1,7 +1,10 @@
 #!/bin/bash
 # install-daily.sh — put the NYT front page on the frame every day, from this Mac.
 #
-#   bash install-daily.sh 192.168.1.50 [gif|corrupt|glitch|clean]
+#   bash install-daily.sh 192.168.1.50 [STYLES]
+#
+# STYLES is one of gif, corrupt, glitch, clean, or several comma-separated, e.g.
+# clean,corrupt,glitch for all three stills (each takes its turn in the front page's rotation slot).
 #
 # Installs Python packages into ~/.eo2-nyt (a private virtualenv), then a launchd job that runs
 # at 6:10, 9:10 and 12:10 local time. A run that finds today's page already on the frame does
@@ -16,11 +19,13 @@ if [ "${1:-}" = "--uninstall" ]; then
     launchctl unload "$PLIST" 2>/dev/null || true
     rm -f "$PLIST"; echo "Removed the daily job. (Python files remain in $HOME_DIR.)"; exit 0
 fi
-IP="${1:?usage: bash install-daily.sh FRAME_IP [gif|corrupt|glitch|clean]}"
+IP="${1:?usage: bash install-daily.sh FRAME_IP [gif|corrupt|glitch|clean, or several comma-separated]}"
 STYLE="${2:-gif}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 command -v python3 >/dev/null || { echo "python3 not found. Install it with: xcode-select --install"; exit 1; }
+python3 -c 'import ssl, sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || {
+    echo "$(command -v python3) is older than 3.9 or cannot make HTTPS connections; put a working python3 first on PATH."; exit 1; }
 mkdir -p "$HOME_DIR"
 [ -x "$HOME_DIR/venv/bin/python" ] || python3 -m venv "$HOME_DIR/venv"
 "$HOME_DIR/venv/bin/pip" install -q --upgrade pymupdf pillow numpy

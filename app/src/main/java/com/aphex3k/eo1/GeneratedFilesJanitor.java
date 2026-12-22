@@ -13,7 +13,8 @@ import java.util.Set;
  * any time and as often as wanted:
  * <ul>
  *   <li>Of each generated kind (newspaper front page, album grid, now-playing poster) only the newest
- *       file is kept. The phone page already replaces them; this catches interrupted uploads.</li>
+ *       file is kept, except that every style of the newest day's front page is kept. The phone
+ *       page already replaces them; this catches interrupted uploads.</li>
  *   <li>Compatibility notes and gallery thumbnails whose file is gone are removed.</li>
  *   <li>Upload temp folders older than an hour are removed.</li>
  *   <li>The album-art cache is kept to its newest few dozen images.</li>
@@ -24,6 +25,9 @@ public final class GeneratedFilesJanitor {
 
     private static final String TAG = "EO1-janitor";
     static final String[] SINGLE_KINDS = {"nyt-frontpage-", "spotify-grid-", "spotify-nowplaying-"};
+    /** Front pages are named nyt-frontpage-YYYY-MM-DD[-style].ext; one day can have several styles. */
+    private static final String FRONT_PAGE = "nyt-frontpage-";
+    private static final int DATE_LENGTH = "YYYY-MM-DD".length();
     private static final long STALE_TEMP_MS = 3600000L;
 
     private GeneratedFilesJanitor() {
@@ -44,7 +48,7 @@ public final class GeneratedFilesJanitor {
                     }
                 }
                 for (File f : files) {
-                    if (isMedia(f) && f.getName().startsWith(prefix) && f != newest) {
+                    if (isMedia(f) && f.getName().startsWith(prefix) && !sameEdition(prefix, f, newest)) {
                         removed += delete(f);
                         removed += delete(CompatibilitySidecar.sidecarFor(f));
                     }
@@ -94,6 +98,19 @@ public final class GeneratedFilesJanitor {
             Log.i(TAG, "removed " + removed + " generated/orphaned file(s)");
         }
         return removed;
+    }
+
+    /** Whether {@code f} is {@code newest}, or for front pages another style of the same day. */
+    private static boolean sameEdition(String prefix, File f, File newest) {
+        if (f == newest) {
+            return true;
+        }
+        if (!FRONT_PAGE.equals(prefix)) {
+            return false;
+        }
+        int end = FRONT_PAGE.length() + DATE_LENGTH;
+        String a = f.getName(), b = newest.getName();
+        return a.length() >= end && b.length() >= end && a.regionMatches(0, b, 0, end);
     }
 
     private static boolean isMedia(File f) {

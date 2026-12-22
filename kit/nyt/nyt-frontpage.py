@@ -10,11 +10,13 @@ it at the frame's 1080x1920, and writes one of:
            (2017-2021), https://arttarrat.com/cotd
   gif      an animated GIF: the clean page holds, then short bursts of corruption (default)
 
-With --frame IP it uploads the result to the frame's web page and removes the previous day's
-file, so exactly one front page is ever in rotation.
+--style takes one style or several, comma-separated, and writes one file per style. With
+--frame IP it uploads them to the frame's web page and removes earlier days' front pages, so only
+today's are ever in rotation.
 
   pip3 install pymupdf pillow numpy
   python3 nyt-frontpage.py --style gif --frame 192.168.1.50
+  python3 nyt-frontpage.py --style clean,corrupt,glitch --frame 192.168.1.50
 
 For personal, at-home display. The scan is the Times' copyrighted work; don't republish it.
 """
@@ -199,49 +201,80 @@ def frame_request(base, path, data=None, ctype=None, method=None):
         return json.loads(r.read() or b"null")
 
 
-def upload(ip, name, blob):
+STYLES = ["clean", "glitch", "corrupt", "gif"]
+
+
+def styles(text):
+    """--style value: one style or several, comma-separated."""
+    chosen = [s.strip() for s in text.split(",") if s.strip()]
+    bad = [s for s in chosen if s not in STYLES]
+    if bad or not chosen:
+        raise argparse.ArgumentTypeError("unknown style %s (choose from %s)" % (", ".join(bad) or "''", ", ".join(STYLES)))
+    return chosen
+
+
+def file_name(day, style):
+    """Named like the phone page's, so the two never upload the same page twice."""
+    return "%s%s-%s.%s" % (PREFIX, day.isoformat(), style, "gif" if style == "gif" else "jpg")
+
+
+def stale(names, day):
+    """Front pages on the frame from any day other than this one."""
+    today = PREFIX + day.isoformat()
+    return [n for n in names if n.startswith(PREFIX) and not n.startswith(today)]
+
+
+def upload(ip, day, pages):
+    """Uploads whichever of pages ({name: bytes}) the frame lacks, then removes other days' pages."""
     base = ("http://%s:8080" % ip if ":" not in ip else "http://%s" % ip)
-    old = [f["name"] for f in frame_request(base, "/files") if f["name"].startswith(PREFIX)]
-    if name in old:
-        print("%s is already on the frame; nothing to do" % name)
-        return
-    b = uuid.uuid4().hex
-    body = (("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
-             "Content-Type: application/octet-stream\r\n\r\n" % (b, name)).encode()
-            + blob + ("\r\n--%s--\r\n" % b).encode())
-    frame_request(base, "/upload", body, "multipart/form-data; boundary=" + b, "POST")
+    on_frame = [f["name"] for f in frame_request(base, "/files")]
+    for name, blob in pages.items():
+        if name in on_frame:
+            print("%s is already on the frame" % name)
+            continue
+        b = uuid.uuid4().hex
+        body = (("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
+                 "Content-Type: application/octet-stream\r\n\r\n" % (b, name)).encode()
+                + blob + ("\r\n--%s--\r\n" % b).encode())
+        frame_request(base, "/upload", body, "multipart/form-data; boundary=" + b, "POST")
+        print("uploaded %s to %s" % (name, ip))
+    old = stale(on_frame, day)
     for n in old:
-        if n != name:
-            frame_request(base, "/files/%s/delete" % urllib.parse.quote(n), b"", None, "POST")
-    print("uploaded %s to %s (removed %d old)" % (name, ip, len([n for n in old if n != name])))
+        frame_request(base, "/files/%s/delete" % urllib.parse.quote(n), b"", None, "POST")
+    if old:
+        print("removed %d older front page(s)" % len(old))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--style", choices=["clean", "glitch", "corrupt", "gif"], default="gif")
+    ap.add_argument("--style", type=styles, default=["gif"], metavar="{%s}" % ",".join(STYLES),
+                    help="one style, or several comma-separated (e.g. clean,corrupt,glitch); default gif")
     ap.add_argument("--date", help="YYYY-MM-DD (default: today, falling back to earlier days)")
-    ap.add_argument("--frame", metavar="IP", help="upload to this frame and replace yesterday's page")
-    ap.add_argument("--out", default=".", help="folder to also save the file in (default: here)")
+    ap.add_argument("--frame", metavar="IP", help="upload to this frame and replace yesterday's pages")
+    ap.add_argument("--out", default=".", help="folder to also save the files in (default: here)")
     args = ap.parse_args()
 
     day, pdf = fetch_pdf(dt.date.fromisoformat(args.date) if args.date else None)
     page = render(pdf)
     seed = int(day.strftime("%Y%m%d"))                         # same day -> same glitches
-    if args.style == "clean":
-        ext, blob = "jpg", _jpeg(page)
-    elif args.style == "glitch":
-        ext, blob = "jpg", _jpeg(glitch(page, np.random.default_rng(seed), 1.3))
-    elif args.style == "corrupt":
-        ext, blob = "jpg", _jpeg(corrupt(page, np.random.default_rng(seed)))
-    else:
-        ext, blob = "gif", make_gif(page, seed)
-    name = "%s%s.%s" % (PREFIX, day.isoformat(), ext)
-    path = os.path.join(args.out, name)
-    with open(path, "wb") as f:
-        f.write(blob)
-    print("front page for %s -> %s (%d KB)" % (day, path, len(blob) // 1024))
+    pages = {}
+    for style in args.style:
+        if style == "clean":
+            blob = _jpeg(page)
+        elif style == "glitch":
+            blob = _jpeg(glitch(page, np.random.default_rng(seed), 1.3))
+        elif style == "corrupt":
+            blob = _jpeg(corrupt(page, np.random.default_rng(seed)))
+        else:
+            blob = make_gif(page, seed)
+        name = file_name(day, style)
+        path = os.path.join(args.out, name)
+        with open(path, "wb") as f:
+            f.write(blob)
+        print("front page for %s -> %s (%d KB)" % (day, path, len(blob) // 1024))
+        pages[name] = blob
     if args.frame:
-        upload(args.frame, name, blob)
+        upload(args.frame, day, pages)
 
 
 def _jpeg(img):

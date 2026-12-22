@@ -76,6 +76,30 @@ class StyleChoiceTest(unittest.TestCase):
         r = subprocess.run([sys.executable, SCRIPT, "--help"], capture_output=True, text=True, check=True)
         self.assertRegex(r.stdout, re.compile(r"--style \{[^}]*\bcorrupt\b"))
 
+    def test_several_styles_in_one_run(self):
+        self.assertEqual(nyt.styles("clean,corrupt,glitch"), ["clean", "corrupt", "glitch"])
+        self.assertEqual(nyt.styles("gif"), ["gif"])
+
+    def test_unknown_style_is_refused(self):
+        r = subprocess.run([sys.executable, SCRIPT, "--style", "clean,sepia"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("sepia", r.stderr)
+
+
+class NamingTest(unittest.TestCase):
+    DAY = __import__("datetime").date(2026, 12, 22)
+
+    def test_names_carry_the_day_and_style_like_the_phone_page(self):
+        self.assertEqual(nyt.file_name(self.DAY, "corrupt"), "nyt-frontpage-2026-12-22-corrupt.jpg")
+        self.assertEqual(nyt.file_name(self.DAY, "gif"), "nyt-frontpage-2026-12-22-gif.gif")
+
+    def test_only_other_days_front_pages_are_stale(self):
+        on_frame = ["nyt-frontpage-2026-12-21-clean.jpg", "nyt-frontpage-2026-12-21.gif",
+                    "nyt-frontpage-2026-12-22-clean.jpg", "nyt-frontpage-2026-12-22-glitch.jpg",
+                    "IMG_1.jpg", "art-blocks-1.jpg"]
+        self.assertEqual(nyt.stale(on_frame, self.DAY),
+                         ["nyt-frontpage-2026-12-21-clean.jpg", "nyt-frontpage-2026-12-21.gif"])
+
 
 if __name__ == "__main__":
     unittest.main()
