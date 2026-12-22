@@ -62,6 +62,20 @@ public class GeneratedFilesJanitorTest {
     }
 
     @Test
+    public void keepsEveryStyleOfTheNewestFrontPage() throws IOException {
+        File oldClean = make(up, "nyt-frontpage-2026-12-21-clean.jpg", 86400000L);
+        File clean = make(up, "nyt-frontpage-2026-12-22-clean.jpg", 3000);
+        File corrupt = make(up, "nyt-frontpage-2026-12-22-corrupt.jpg", 2000);
+        File glitch = make(up, "nyt-frontpage-2026-12-22-glitch.jpg", 1000);
+
+        assertEquals(1, GeneratedFilesJanitor.run(files));
+        assertFalse(oldClean.exists());
+        assertTrue(clean.exists());
+        assertTrue(corrupt.exists());
+        assertTrue(glitch.exists());
+    }
+
+    @Test
     public void removesOrphansAndStaleTemp() throws IOException {
         File orphanNote = make(up, "gone.jpg.incompat.txt", 1000);
         File photo = make(up, "IMG_2.jpg", 1000);
